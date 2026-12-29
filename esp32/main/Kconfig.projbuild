@@ -963,6 +963,33 @@ menu "ESP32 Device SDK"
             partitions_waveshare_s3_lcd_147b.csv; without the assets the
             screen degrades to plain blue and the gadget still works.
 
+    config MISS_HELLO_BRIDGE
+        bool "Miss Hello Cloudflare bridge (second channel)"
+        depends on MISS_HELLO_DISPLAY
+        help
+            Keep a WebSocket to the owner's Cloudflare bridge beside the
+            official gadget session: state pushes pick the expression,
+            status-bar message and RGB LED colour, a face_url in the
+            state downloads a GIF to play from PSRAM, and button presses
+            are reported back as events. Off (or no token) leaves the
+            gadget purely on the official channel.
+
+    config MISS_HELLO_BRIDGE_URL
+        string "Miss Hello bridge WebSocket URL"
+        depends on MISS_HELLO_BRIDGE
+        default "wss://miss-hello-bridge.julianshen.workers.dev/ws"
+
+    config MISS_HELLO_BRIDGE_TOKEN
+        string "Miss Hello bridge Bearer token"
+        depends on MISS_HELLO_BRIDGE
+        default ""
+        help
+            The bridge's STATE_TOKEN. Keep it out of the repo: put
+            CONFIG_MISS_HELLO_BRIDGE_TOKEN="..." in the same private
+            fragment as the SDK token
+            (~/.config/muse-gadgets/sdkconfig.sdk_token, mode 600).
+            Empty disables the bridge at runtime.
+
     # Always defined, so main/idf_component.yml can key the littlefs
     # dependency on it (an invisible bool is absent from sdkconfig).
     config MISS_HELLO_DEPS

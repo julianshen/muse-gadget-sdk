@@ -17,6 +17,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "led_status.h"
@@ -51,6 +52,14 @@ void mh_display_set_message(const char *message);
 // returns to automatic after that many seconds; 0 holds until the next
 // pick or "auto". False when the name is not an expression. Any task.
 bool mh_display_set_face(const char *name, const char *message, int duration_s);
+// Play a downloaded GIF (the bridge's face_url) instead of a built-in
+// expression, with the same priority as a pick; the bytes are copied, so
+// the caller's buffer may be freed. `message` as in mh_display_set_face.
+// False when the bytes are not a GIF or PSRAM is short. Any task.
+bool mh_display_set_custom_gif(const uint8_t *buf, size_t len,
+                               const char *message);
+// Back to the built-in expressions. Any task.
+void mh_display_clear_custom_gif(void);
 // Repaint everything on the next tick (after an image covered the screen).
 void mh_display_invalidate(void);
 

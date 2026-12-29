@@ -47,3 +47,8 @@ CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789=y
 # 16 MB flash; the table still lives at offset 0x10000 (sdkconfig.defaults).
 CONFIG_MISS_HELLO_DISPLAY=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_waveshare_s3_lcd_147b.csv"
+
+# Second channel: the owner's Cloudflare bridge (expression/message/LED
+# pushes, face_url GIF download, button events). The token itself goes in
+# the private sdkconfig fragment, never here.
+CONFIG_MISS_HELLO_BRIDGE=y

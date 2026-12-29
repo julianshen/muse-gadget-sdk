@@ -204,6 +204,10 @@ if(IDF_TARGET STREQUAL "esp32p4")
     list(APPEND GADGET_REQUIRES esp_driver_jpeg)
 endif()
 
+if(CONFIG_MISS_HELLO_BRIDGE)
+    list(APPEND GADGET_REQUIRES led_strip)
+endif()
+
 if(CONFIG_HOMEHUB_LED_BACKEND_DEVKIT_GPIO27 OR CONFIG_HOMEHUB_LED_BACKEND_VOICE_RING OR CONFIG_HOMEHUB_LED_BACKEND_RESPEAKER_LITE OR CONFIG_HOMEHUB_LED_BACKEND_SATELLITE1)
     list(APPEND GADGET_REQUIRES led_strip)
 endif()
@@ -405,6 +409,9 @@ endif()
 # image from miss_hello_assets/ and flash it with the firmware.
 if(CONFIG_MISS_HELLO_DISPLAY)
     target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_display.c")
+    if(CONFIG_MISS_HELLO_BRIDGE)
+        target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_bridge.c")
+    endif()
     idf_component_get_property(mh_littlefs joltwallet__littlefs COMPONENT_LIB)
     target_link_libraries(${COMPONENT_LIB} PRIVATE ${mh_littlefs})
     littlefs_create_partition_image(assets

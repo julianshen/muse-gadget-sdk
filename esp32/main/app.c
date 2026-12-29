@@ -89,6 +89,9 @@
 #if CONFIG_MISS_HELLO_DISPLAY
 #include "miss_hello_display.h"
 #endif
+#if CONFIG_MISS_HELLO_BRIDGE
+#include "miss_hello_bridge.h"
+#endif
 #include "session_image.h"
 #include "daily_wake.h"
 #include "sound_play.h"
@@ -5979,6 +5982,9 @@ static void on_button_short_press(void) {
         return;
     }
 
+#if CONFIG_MISS_HELLO_BRIDGE
+    mh_bridge_send_event("tap");
+#endif
 #if CONFIG_HOMEHUB_DAILY_WAKE_REFRESH
     daily_wake_refresh_press(button_press_held_at_start());   // the daily wake's refresh (daily_wake.h)
 #else
@@ -7478,6 +7484,9 @@ void app_run(void) {
         ESP_LOGW(TAG, "LED init failed — continuing without status LED");
     }
     led_status_set_state(LED_STATE_BOOT);
+#if CONFIG_MISS_HELLO_BRIDGE
+    mh_bridge_start();  // waits for Wi-Fi itself; no-op without a token
+#endif
     muse_boot_mark("led");
 
     heap_snapshot("after config+id");

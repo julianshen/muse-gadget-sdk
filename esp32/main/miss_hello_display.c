@@ -215,6 +215,14 @@ static face_t s_pick = FACE_NONE;
 static int64_t s_pick_until_ms = 0;  // 0: holds until the next pick
 static char s_pick_message[MH_MESSAGE_MAX] = "";
 static bool s_pick_has_message = false;
+// A downloaded GIF (the bridge's face_url), copied into PSRAM. It plays
+// with the same priority as a pick; s_custom_gen bumps on every set/clear
+// so the tick reopens the stream.
+static uint8_t *s_custom_buf = NULL;
+static size_t s_custom_len = 0;
+static char s_custom_message[MH_MESSAGE_MAX] = "";
+static bool s_custom_has_message = false;
+static uint32_t s_custom_gen = 0;
 
 void mh_display_set_state(led_state_t state) {
     mh_lock();
@@ -250,6 +258,12 @@ bool mh_display_set_face(const char *name, const char *message, int duration_s) 
         if (!found) return false;
     }
     mh_lock();
+    // An explicit pick supersedes a downloaded GIF.
+    free(s_custom_buf);
+    s_custom_buf = NULL;
+    s_custom_len = 0;
+    s_custom_has_message = false;
+    s_custom_gen++;
     s_pick = pick;
     s_pick_until_ms = (pick != FACE_NONE && duration_s > 0)
                           ? esp_timer_get_time() / 1000 + (int64_t)duration_s * 1000
@@ -262,6 +276,38 @@ bool mh_display_set_face(const char *name, const char *message, int duration_s) 
     mh_unlock();
     ESP_LOGI(TAG, "set_face: %s, duration_s=%d", name, duration_s);
     return true;
+}
+
+bool mh_display_set_custom_gif(const uint8_t *buf, size_t len,
+                               const char *message) {
+    if (!buf || len < 13 || memcmp(buf, "GIF8", 4) != 0) return false;
+    uint8_t *copy = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
+    if (!copy) return false;
+    memcpy(copy, buf, len);
+    mh_lock();
+    free(s_custom_buf);
+    s_custom_buf = copy;
+    s_custom_len = len;
+    s_custom_has_message = message != NULL;
+    if (s_custom_has_message) {
+        snprintf(s_custom_message, sizeof(s_custom_message), "%s", message);
+    }
+    s_custom_gen++;
+    s_message_dirty = true;
+    mh_unlock();
+    ESP_LOGI(TAG, "custom GIF set (%u bytes)", (unsigned)len);
+    return true;
+}
+
+void mh_display_clear_custom_gif(void) {
+    mh_lock();
+    free(s_custom_buf);
+    s_custom_buf = NULL;
+    s_custom_len = 0;
+    s_custom_has_message = false;
+    s_custom_gen++;
+    s_message_dirty = true;
+    mh_unlock();
 }
 
 void mh_display_invalidate(void) {
@@ -652,18 +698,17 @@ static int gif_skip_sub_blocks(FILE *f, uint8_t *first, int first_cap) {
     }
 }
 
-static bool gif_open(face_t face) {
+static bool gif_open_stream(FILE *f, face_t face, const char *label) {
     if (s_gif.f) {
         fclose(s_gif.f);
         s_gif.f = NULL;
     }
     s_playing = face;
-    FILE *f = fopen(FACE_FILES[face], "rb");
     if (!f) {
         static face_t last_failed = FACE_NONE;
         static int failures = 0;
         if (face != last_failed || failures++ % 20 == 0) {
-            ESP_LOGW(TAG, "%s missing", FACE_FILES[face]);
+            ESP_LOGW(TAG, "%s missing", label);
         }
         last_failed = face;
         return false;
@@ -671,7 +716,7 @@ static bool gif_open(face_t face) {
     uint8_t header[13];
     if (!gif_read_exact(f, header, sizeof(header)) ||
         memcmp(header, "GIF8", 4) != 0) {
-        ESP_LOGW(TAG, "%s: not a GIF", FACE_FILES[face]);
+        ESP_LOGW(TAG, "%s: not a GIF", label);
         fclose(f);
         return false;
     }
@@ -695,6 +740,23 @@ static bool gif_open(face_t face) {
     for (int i = 0; i < MH_WIDTH * MH_FACE_ROWS; i++) s_face_fb[i] = bg;
     mh_dirty_add(0, 0, MH_WIDTH, MH_FACE_ROWS);
     return true;
+}
+
+static bool gif_open(face_t face) {
+    return gif_open_stream(fopen(FACE_FILES[face], "rb"), face,
+                           FACE_FILES[face]);
+}
+
+// The downloaded GIF, decoded from PSRAM. Ownership: setters replace the
+// pending s_custom_buf under the lock (freeing only a never-played copy);
+// the tick steals it into s_playing_buf when the generation moves and
+// frees the previous playing copy itself, so no stream ever reads freed
+// memory.
+static uint8_t *s_playing_buf = NULL;
+static uint32_t s_playing_custom_gen = 0;
+static bool gif_open_custom(uint8_t *buf, size_t len, uint32_t gen) {
+    s_playing_custom_gen = gen;
+    return gif_open_stream(fmemopen(buf, len, "rb"), FACE_NONE, "custom GIF");
 }
 
 // Next byte of LZW image data, or -1 at the block terminator / EOF.
@@ -985,7 +1047,12 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
         message_dirty = true;
     }
     face_t pick = s_pick;
-    memcpy(message, s_pick_has_message ? s_pick_message : s_message,
+    bool custom_active = s_custom_buf != NULL || s_playing_buf != NULL;
+    uint32_t custom_gen = s_custom_gen;
+    memcpy(message,
+           s_custom_has_message ? s_custom_message
+           : s_pick_has_message ? s_pick_message
+                                : s_message,
            sizeof(message));
     s_message_dirty = false;
     s_invalidate = false;
@@ -997,6 +1064,8 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
     }
 
     face_t face = face_for_voice(voice);
+    bool play_custom = face == FACE_NONE && custom_active &&
+                       !state_is_urgent(state);
     if (face == FACE_NONE && pick != FACE_NONE && !state_is_urgent(state)) {
         face = pick;  // the agent's pick beats the state and idle rotation
     }
@@ -1040,7 +1109,29 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
     mh_load_font();
 
     mh_dirty_reset();
-    if (face != s_playing || !s_gif.f) {
+    if (play_custom &&
+        (custom_gen != s_playing_custom_gen || !s_gif.f)) {
+        // Steal the pending copy; free the previous playing one here, in
+        // the tick task, after closing its stream.
+        if (s_gif.f) {
+            fclose(s_gif.f);
+            s_gif.f = NULL;
+        }
+        mh_lock();
+        uint8_t *buf = s_custom_buf;
+        size_t len = s_custom_len;
+        s_custom_buf = NULL;
+        s_custom_len = 0;
+        mh_unlock();
+        free(s_playing_buf);
+        s_playing_buf = buf;
+        if (!buf || !gif_open_custom(buf, len, custom_gen)) {
+            free(s_playing_buf);
+            s_playing_buf = NULL;
+            play_custom = false;  // fall through to the named face
+        }
+    }
+    if (!play_custom && (face != s_playing || !s_gif.f)) {
         if (!gif_open(face)) {
             // Missing/corrupt expression: blue face area, status bar below,
             // retry the open on a later tick.
@@ -1058,7 +1149,7 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
 
     int delay_ms = gif_next_frame(&s_gif);
     if (delay_ms < 0) {
-        ESP_LOGW(TAG, "%s: decode failed, reopening", FACE_FILES[s_playing]);
+        ESP_LOGW(TAG, "GIF decode failed, reopening");
         fclose(s_gif.f);
         s_gif.f = NULL;
         return 500;  // back off: a corrupt file would fail every tick
