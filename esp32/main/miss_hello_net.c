@@ -384,7 +384,7 @@ static void mh_run_assets(const assets_job_t *job, mh_net_result_t *r) {
     if (!r->ok && r->updated > 0) {
         // Keep the first failure's code; say how much did land.
         char detail[192];
-        snprintf(detail, sizeof(detail), "%s (updated %d of %d)",
+        snprintf(detail, sizeof(detail), "%.128s (updated %d of %d)",
                  r->message, r->updated, job->count);
         snprintf(r->message, sizeof(r->message), "%s", detail);
     }
