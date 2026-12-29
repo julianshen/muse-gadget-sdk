@@ -88,6 +88,7 @@
 #include "led_status.h"
 #if CONFIG_MISS_HELLO_DISPLAY
 #include "miss_hello_display.h"
+#include "miss_hello_net.h"
 #endif
 #if CONFIG_MISS_HELLO_BRIDGE
 #include "miss_hello_bridge.h"
@@ -4407,6 +4408,37 @@ static cJSON *command_ok_accepted(void) {
     return result;
 }
 
+#if CONFIG_MISS_HELLO_DISPLAY
+// miss_hello.set_spotify / miss_hello.update_asset run on
+// miss_hello_net.c's worker and answer through here, as display.draw_url
+// does through draw_url_done.
+typedef struct {
+    noise_ctrl_session_generation_t session_generation;
+    char request_id[64];
+} mh_net_ctx_t;
+
+static void mh_net_command_done(void *user, const mh_net_result_t *r) {
+    mh_net_ctx_t *ctx = user;
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "ok", r->ok);
+    if (r->ok) {
+        cJSON *payload = cJSON_AddObjectToObject(result, "payload");
+        cJSON_AddNumberToObject(payload, "bytes", r->bytes);
+        cJSON_AddNumberToObject(payload, "updated", r->updated);
+        cJSON_AddNumberToObject(payload, "failed", r->failed);
+        cJSON_AddBoolToObject(payload, "cover", r->cover);
+    } else {
+        cJSON *error = cJSON_AddObjectToObject(result, "error");
+        cJSON_AddStringToObject(error, "code",
+                                r->code[0] ? r->code : "failed");
+        cJSON_AddStringToObject(error, "message", r->message);
+    }
+    noise_ctrl_send_command_result(ctx->session_generation, ctx->request_id,
+                                   result);
+    free(ctx);
+}
+#endif
+
 static cJSON *command_error(const char *code, const char *message) {
     cJSON *result = cJSON_CreateObject();
     cJSON_AddBoolToObject(result, "ok", false);
@@ -5318,6 +5350,154 @@ static cJSON *on_ws_command(
         cJSON_AddStringToObject(result, "face", face->valuestring);
         cJSON_AddNumberToObject(result, "duration_s", duration_s);
         return result;
+    }
+    if (strcmp(command, "miss_hello.set_weather") == 0) {
+        cJSON *condition = cJSON_GetObjectItem(params, "condition");
+        cJSON *temp = cJSON_GetObjectItem(params, "temp_c");
+        cJSON *message = cJSON_GetObjectItem(params, "message");
+        cJSON *ttl = cJSON_GetObjectItem(params, "ttl_s");
+        if (!cJSON_IsString(condition) || !condition->valuestring ||
+            !condition->valuestring[0]) {
+            return command_error("missing_param", "condition is required");
+        }
+        if ((temp && (!cJSON_IsNumber(temp) || temp->valuedouble < -60 ||
+                      temp->valuedouble > 60)) ||
+            (message && !cJSON_IsString(message)) ||
+            (ttl && (!cJSON_IsNumber(ttl) ||
+                     ttl->valuedouble != ttl->valueint ||
+                     ttl->valueint < 0 || ttl->valueint > 86400))) {
+            return command_error("invalid_params",
+                                 "temp_c number -60 to 60, message string, "
+                                 "ttl_s integer 0 to 86400");
+        }
+        const char *face = NULL;
+        int ttl_s = ttl ? ttl->valueint : 0;
+        if (!mh_display_set_weather(condition->valuestring, temp != NULL,
+                                    temp ? temp->valuedouble : 0,
+                                    message ? message->valuestring : NULL,
+                                    ttl_s, &face)) {
+            return command_error("invalid_params",
+                                 "condition must be one of clear, sunny, "
+                                 "cloudy, overcast, partly_cloudy, rain, "
+                                 "drizzle, thunderstorm, storm, snow, fog, "
+                                 "windy, hot, cold, auto");
+        }
+        led_status_show_animation();  // a shown image must not cover her
+        cJSON *result = cJSON_CreateObject();
+        cJSON_AddBoolToObject(result, "ok", true);
+        cJSON_AddStringToObject(result, "condition", condition->valuestring);
+        cJSON_AddStringToObject(result, "face", face);
+        cJSON_AddNumberToObject(result, "ttl_s",
+                                strcmp(condition->valuestring, "auto") == 0
+                                    ? 0 : ttl_s > 0 ? ttl_s : 7200);
+        return result;
+    }
+    if (strcmp(command, "miss_hello.set_spotify") == 0 ||
+        strcmp(command, "miss_hello.update_asset") == 0) {
+        // Downloads (cover art / assets) run on miss_hello_net.c's worker;
+        // the result answers asynchronously, as display.draw_url does.
+        mh_net_ctx_t *ctx = calloc(1, sizeof(*ctx));
+        if (!ctx) return command_error("out_of_memory", "failed to allocate");
+        ctx->session_generation = session_generation;
+        strncpy(ctx->request_id, request_id, sizeof(ctx->request_id) - 1);
+        bool started;
+        if (strcmp(command, "miss_hello.set_spotify") == 0) {
+            cJSON *title = cJSON_GetObjectItem(params, "title");
+            cJSON *artist = cJSON_GetObjectItem(params, "artist");
+            cJSON *cover_url = cJSON_GetObjectItem(params, "cover_url");
+            cJSON *playing = cJSON_GetObjectItem(params, "playing");
+            cJSON *ttl = cJSON_GetObjectItem(params, "ttl_s");
+            if ((title && !cJSON_IsString(title)) ||
+                (artist && !cJSON_IsString(artist)) ||
+                (cover_url && !cJSON_IsString(cover_url)) ||
+                (playing && !cJSON_IsBool(playing)) ||
+                (ttl && (!cJSON_IsNumber(ttl) ||
+                         ttl->valuedouble != ttl->valueint ||
+                         ttl->valueint < 0 || ttl->valueint > 3600))) {
+                free(ctx);
+                return command_error("invalid_params",
+                                     "title/artist/cover_url strings, "
+                                     "playing bool, ttl_s integer 0 to 3600");
+            }
+            started = mh_net_set_spotify(
+                title ? title->valuestring : "",
+                artist ? artist->valuestring : "",
+                cover_url ? cover_url->valuestring : "",
+                playing ? cJSON_IsTrue(playing) : true,
+                ttl ? ttl->valueint : 0, mh_net_command_done, ctx);
+        } else {
+            // One asset ({name, url, sha256?}) or a batch
+            // ({assets: [{name, url, sha256?}, ...]}, the weekly outfit).
+            // Heap, not the session task's stack: 16 requests are ~9 KB.
+            mh_asset_req_t *reqs = calloc(16, sizeof(mh_asset_req_t));
+            if (!reqs) {
+                free(ctx);
+                return command_error("out_of_memory", "failed to allocate");
+            }
+            int count = 0;
+            cJSON *assets = cJSON_GetObjectItem(params, "assets");
+            cJSON *items[16];
+            if (assets) {
+                if (!cJSON_IsArray(assets)) {
+                    free(reqs);
+                    free(ctx);
+                    return command_error("invalid_params",
+                                         "assets must be an array");
+                }
+                cJSON *item;
+                cJSON_ArrayForEach(item, assets) {
+                    if (count >= 16) {
+                        free(reqs);
+                        free(ctx);
+                        return command_error("invalid_params",
+                                             "at most 16 assets per call");
+                    }
+                    items[count++] = item;
+                }
+            } else {
+                items[count++] = params;
+            }
+            if (count == 0) {
+                free(reqs);
+                free(ctx);
+                return command_error("missing_param",
+                                     "name and url, or a non-empty assets");
+            }
+            for (int i = 0; i < count; i++) {
+                cJSON *name = cJSON_GetObjectItem(items[i], "name");
+                cJSON *url = cJSON_GetObjectItem(items[i], "url");
+                cJSON *sha = cJSON_GetObjectItem(items[i], "sha256");
+                if (!cJSON_IsString(name) || !name->valuestring[0] ||
+                    !cJSON_IsString(url) || !url->valuestring[0] ||
+                    (sha && !cJSON_IsString(sha))) {
+                    free(reqs);
+                    free(ctx);
+                    return command_error("invalid_params",
+                                         "each asset needs name and url "
+                                         "strings, sha256 optional");
+                }
+                memset(&reqs[i], 0, sizeof(reqs[i]));
+                strncpy(reqs[i].name, name->valuestring,
+                        sizeof(reqs[i].name) - 1);
+                strncpy(reqs[i].url, url->valuestring,
+                        sizeof(reqs[i].url) - 1);
+                if (sha) {
+                    strncpy(reqs[i].sha256, sha->valuestring,
+                            sizeof(reqs[i].sha256) - 1);
+                }
+            }
+            started = mh_net_update_assets(reqs, count,
+                                           mh_net_command_done, ctx);
+            free(reqs);  // the worker copied them
+        }
+        if (!started) {
+            free(ctx);
+            return command_error("busy", "the display network queue is full");
+        }
+        led_status_show_animation();  // a shown image must not cover her
+        cJSON *async = cJSON_CreateObject();
+        cJSON_AddBoolToObject(async, "_async", true);
+        return async;
     }
 #endif
 #if CONFIG_MUSE_AVATAR_FACE

@@ -39,6 +39,7 @@ CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 
 # BOOT button, active low.
 CONFIG_HOMEHUB_BUTTON_GPIO=0
+CONFIG_HOMEHUB_BLE_NAME_SUFFIX="-Disp"
 CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789=y
 
 # Miss Hello character display: GIF expressions + CJK status bar from the

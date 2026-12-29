@@ -44,7 +44,16 @@ state plus a CJK status bar, read from the littlefs `assets` partition
 (`main/miss_hello_assets/`, `partitions_waveshare_s3_lcd_147b.csv`) instead
 of the pixel avatar and status bars. The agent can pick the expression
 itself with the `miss_hello.set_face` command (`face`, optional `message`
-and `duration_s`; `face=auto` hands the choice back to the state). It
+and `duration_s`; `face=auto` hands the choice back to the state), show
+Spotify now-playing with `miss_hello.set_spotify` (`title`, `artist`,
+`cover_url`, `playing`, `ttl_s`; the agent polls Spotify only while it
+started the playback, pushes track changes, refreshes at least every
+60 s, and the mode clears itself when refreshes stop), and replace the
+expression GIFs or font over the network with `miss_hello.update_asset`
+(`{name, url, sha256?}` or a batch `{assets: [...]}`, up to 16; each file
+is downloaded and validated before it overwrites the old one in place, so
+a failure keeps the old asset and the weekly outfit needs no USB
+reflash). It
 also enables a second, owner-run channel (`CONFIG_MISS_HELLO_BRIDGE`): a
 WebSocket to the owner's Cloudflare bridge whose state pushes pick the
 expression/message/RGB LED, download a `face_url` GIF to play from PSRAM,

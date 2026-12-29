@@ -2090,6 +2090,26 @@ static cJSON *int_param(const char *description) {
 }
 #endif
 
+#if CONFIG_MISS_HELLO_DISPLAY
+static cJSON *number_param(const char *description) {
+    cJSON *param = cJSON_CreateObject();
+    cJSON_AddStringToObject(param, "type", "number");
+    if (description) {
+        cJSON_AddStringToObject(param, "description", description);
+    }
+    return param;
+}
+
+static cJSON *bool_param(const char *description) {
+    cJSON *param = cJSON_CreateObject();
+    cJSON_AddStringToObject(param, "type", "boolean");
+    if (description) {
+        cJSON_AddStringToObject(param, "description", description);
+    }
+    return param;
+}
+#endif
+
 #if CONFIG_HOMEHUB_NET_FORWARD && CONFIG_HOMEHUB_TUNNEL && !CONFIG_MUSE_GADGET_BLE_STANDALONE
 static cJSON *integer_param(void) {
     cJSON *param = cJSON_CreateObject();
@@ -2581,6 +2601,92 @@ static char *build_register_json(void) {
                     "greet or notify. Replaces the state expression until "
                     "expiry or face=auto; errors still show through.",
                     face_required, face_optional);
+    }
+    {
+        // Weather face: ambient context the agent pushes in the morning
+        // or when the weather changes; no polling on the device.
+        cJSON *weather_required = cJSON_CreateObject();
+        cJSON_AddItemToObject(weather_required, "condition",
+                              string_param("clear, sunny, cloudy, overcast, "
+                                           "partly_cloudy, rain, drizzle, "
+                                           "thunderstorm, storm, snow, fog, "
+                                           "windy, hot, cold, or auto to "
+                                           "clear."));
+        cJSON *weather_optional = cJSON_CreateObject();
+        cJSON_AddItemToObject(weather_optional, "temp_c",
+                              number_param("Temperature in Celsius."));
+        cJSON_AddItemToObject(weather_optional, "message",
+                              string_param("Short line (CJK ok); "
+                                           "default when omitted."));
+        cJSON_AddItemToObject(weather_optional, "ttl_s",
+                              int_param("Seconds shown, then auto "
+                                        "(default 7200)."));
+        add_command(commands, "miss_hello.set_weather",
+                    "Show weather on Miss Hello's screen: matching "
+                    "expression (rain umbrella, clear happy, cold coffee, "
+                    "hot surprised) plus condition, temperature and line "
+                    "in the status bar. Push in the morning or on change; "
+                    "ambient, so set_face/Spotify cover it and it resumes "
+                    "after. condition=auto clears.",
+                    weather_required, weather_optional);
+    }
+    {
+        // Spotify now-playing: the agent polls Spotify itself (only
+        // while it started the playback) and pushes track changes here.
+        cJSON *spotify_optional = cJSON_CreateObject();
+        cJSON_AddItemToObject(spotify_optional, "title",
+                              string_param("Track title (CJK ok). Empty "
+                                           "with playing=false clears."));
+        cJSON_AddItemToObject(spotify_optional, "artist",
+                              string_param("Artist (CJK ok)."));
+        cJSON_AddItemToObject(spotify_optional, "cover_url",
+                              string_param("https JPEG album cover; omit "
+                                           "on refreshes of the same track."));
+        cJSON_AddItemToObject(spotify_optional, "playing",
+                              bool_param("False shows the track paused."));
+        cJSON_AddItemToObject(spotify_optional, "ttl_s",
+                              int_param("Seconds until it auto-clears "
+                                        "without a refresh (default 120)."));
+        add_command(commands, "miss_hello.set_spotify",
+                    "Show Spotify now-playing on Miss Hello's screen: "
+                    "album cover (or her music expression) plus title and "
+                    "artist. Call on track change and refresh at least "
+                    "every 60 s while playing; when playback stops, call "
+                    "playing=false with no title, or just stop refreshing "
+                    "and it clears itself.",
+                    nullptr, spotify_optional);
+        cJSON_AddNumberToObject(
+            cJSON_GetObjectItem(commands, "miss_hello.set_spotify"),
+            "timeout_ms", 30000);
+    }
+    {
+        // Asset OTA: replace expression GIFs / the font over the
+        // network (the weekly outfit) instead of a USB reflash.
+        cJSON *asset_optional = cJSON_CreateObject();
+        cJSON_AddItemToObject(asset_optional, "name",
+                              string_param("Expression name (as set_face) "
+                                           "or font16."));
+        cJSON_AddItemToObject(asset_optional, "url",
+                              string_param("https URL of the 172x320 GIF "
+                                           "(or VLW font)."));
+        cJSON_AddItemToObject(asset_optional, "sha256",
+                              string_param("Expected hex digest, optional."));
+        cJSON *assets_param = cJSON_CreateObject();
+        cJSON_AddStringToObject(assets_param, "type", "array");
+        cJSON_AddStringToObject(assets_param, "description",
+                                "Batch form: [{name, url, sha256?}, ...], "
+                                "up to 16 (a whole outfit at once).");
+        cJSON_AddItemToObject(asset_optional, "assets", assets_param);
+        add_command(commands, "miss_hello.update_asset",
+                    "Replace Miss Hello's expression GIFs or CJK font in "
+                    "the assets partition over the network, no USB "
+                    "reflash. Each file is downloaded and validated "
+                    "before it replaces the old one, so a failure keeps "
+                    "the old asset. Takes effect at once.",
+                    nullptr, asset_optional);
+        cJSON_AddNumberToObject(
+            cJSON_GetObjectItem(commands, "miss_hello.update_asset"),
+            "timeout_ms", 180000);
     }
 #endif
 

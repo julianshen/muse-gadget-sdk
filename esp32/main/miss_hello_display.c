@@ -50,7 +50,7 @@ static const char *TAG = "miss_hello";
 #define MH_FACE_ROWS    214                     // GIF area: y 0..213
 #define MH_STATUS_Y     MH_FACE_ROWS            // status bar: y 214..319
 #define MH_STATUS_ROWS  (MH_HEIGHT - MH_FACE_ROWS)
-#define MH_MESSAGE_MAX  128
+#define MH_MESSAGE_MAX  256  // a Spotify title + artist, two lines
 // Connected and idle for this long: rotate through the idle expressions.
 #define MH_IDLE_AFTER_MS 30000
 #define MH_IDLE_STEP_MS  8000
@@ -223,10 +223,46 @@ static size_t s_custom_len = 0;
 static char s_custom_message[MH_MESSAGE_MAX] = "";
 static bool s_custom_has_message = false;
 static uint32_t s_custom_gen = 0;
+static bool s_custom_wanted = false;  // false after clear/set_face
+// Recency between the agent's pick / custom GIF and Spotify mode: the
+// newer shows; when it expires the older resumes if still valid. A
+// gesture reaction (set_face for a few seconds) therefore overlays the
+// track and then hands the screen back to it.
+static uint32_t s_seq = 0;
+static uint32_t s_pick_seq = 0;
+// Spotify now-playing (mh_display_set_spotify). The cover is decoded
+// RGB565 (high byte first) in PSRAM; s_spotify_gen bumps on every set so
+// the tick redraws the still cover once.
+static bool s_spotify_active = false;
+static bool s_spotify_playing = false;
+static int64_t s_spotify_until_ms = 0;
+static char s_spotify_message[MH_MESSAGE_MAX] = "";
+static uint16_t *s_spotify_cover = NULL;
+static int s_spotify_cover_w = 0;
+static int s_spotify_cover_h = 0;
+static uint32_t s_spotify_gen = 0;
+static uint32_t s_spotify_seq = 0;
+// Weather face (mh_display_set_weather): ambient context below picks,
+// custom GIFs and Spotify, above the connection state / idle rotation.
+static bool s_weather_active = false;
+static face_t s_weather_face = FACE_NONE;
+static int64_t s_weather_until_ms = 0;
+static char s_weather_message[MH_MESSAGE_MAX] = "";
+// Asset replacement (mh_display_asset_updated): reopen / reload on tick.
+static bool s_asset_reopen = false;
+static bool s_font_reload = false;
+
+// True once a tick has actually drawn the pairing-confirm screen (face +
+// "press to confirm" status bar) to the panel. led_status.c's confirm cue
+// reports lit only then, never merely because the panel exists.
+static volatile bool s_pairing_drawn = false;
+
+bool mh_display_pairing_shown(void) { return s_pairing_drawn; }
 
 void mh_display_set_state(led_state_t state) {
     mh_lock();
     s_state = state;
+    if (state != LED_STATE_PAIRING_CONFIRM_REQUIRED) s_pairing_drawn = false;
     mh_unlock();
 }
 
@@ -259,6 +295,7 @@ bool mh_display_set_face(const char *name, const char *message, int duration_s) 
     }
     mh_lock();
     // An explicit pick supersedes a downloaded GIF.
+    s_custom_wanted = false;
     free(s_custom_buf);
     s_custom_buf = NULL;
     s_custom_len = 0;
@@ -268,6 +305,7 @@ bool mh_display_set_face(const char *name, const char *message, int duration_s) 
     s_pick_until_ms = (pick != FACE_NONE && duration_s > 0)
                           ? esp_timer_get_time() / 1000 + (int64_t)duration_s * 1000
                           : 0;
+    if (pick != FACE_NONE) s_pick_seq = ++s_seq;
     s_pick_has_message = pick != FACE_NONE && message != NULL;
     if (s_pick_has_message) {
         snprintf(s_pick_message, sizeof(s_pick_message), "%s", message);
@@ -285,6 +323,7 @@ bool mh_display_set_custom_gif(const uint8_t *buf, size_t len,
     if (!copy) return false;
     memcpy(copy, buf, len);
     mh_lock();
+    s_custom_wanted = true;
     free(s_custom_buf);
     s_custom_buf = copy;
     s_custom_len = len;
@@ -293,14 +332,26 @@ bool mh_display_set_custom_gif(const uint8_t *buf, size_t len,
         snprintf(s_custom_message, sizeof(s_custom_message), "%s", message);
     }
     s_custom_gen++;
+    s_pick_seq = ++s_seq;
     s_message_dirty = true;
     mh_unlock();
     ESP_LOGI(TAG, "custom GIF set (%u bytes)", (unsigned)len);
     return true;
 }
 
+void mh_display_update_custom_message(const char *message) {
+    mh_lock();
+    s_custom_has_message = message != NULL;
+    if (s_custom_has_message) {
+        snprintf(s_custom_message, sizeof(s_custom_message), "%s", message);
+    }
+    s_message_dirty = true;
+    mh_unlock();
+}
+
 void mh_display_clear_custom_gif(void) {
     mh_lock();
+    s_custom_wanted = false;
     free(s_custom_buf);
     s_custom_buf = NULL;
     s_custom_len = 0;
@@ -314,6 +365,185 @@ void mh_display_invalidate(void) {
     mh_lock();
     s_invalidate = true;
     mh_unlock();
+}
+
+void mh_display_set_spotify(const char *title, const char *artist,
+                            bool playing, int ttl_s,
+                            const uint16_t *cover, int cover_w, int cover_h,
+                            bool cover_keep) {
+    uint16_t *copy = NULL;
+    if (cover && cover_w > 0 && cover_h > 0 &&
+        cover_w <= MH_WIDTH && cover_h <= MH_FACE_ROWS) {
+        copy = heap_caps_malloc((size_t)cover_w * cover_h * sizeof(uint16_t),
+                                MALLOC_CAP_SPIRAM);
+        if (copy) {
+            memcpy(copy, cover, (size_t)cover_w * cover_h * sizeof(uint16_t));
+        }
+    }
+    mh_lock();
+    if (!cover_keep) {
+        free(s_spotify_cover);
+        s_spotify_cover = copy;
+        s_spotify_cover_w = copy ? cover_w : 0;
+        s_spotify_cover_h = copy ? cover_h : 0;
+    } else {
+        free(copy);
+    }
+    s_spotify_active = true;
+    s_spotify_playing = playing;
+    if (ttl_s <= 0) ttl_s = 120;
+    s_spotify_until_ms = esp_timer_get_time() / 1000 + (int64_t)ttl_s * 1000;
+    snprintf(s_spotify_message, sizeof(s_spotify_message), "%s%s\n%s",
+             playing ? "" : "\xe6\x9a\xab\xe5\x81\x9c ",  // 暫停 (paused)
+             title ? title : "", artist ? artist : "");
+    s_spotify_gen++;
+    s_spotify_seq = ++s_seq;
+    s_message_dirty = true;
+    mh_unlock();
+    ESP_LOGI(TAG, "spotify: %s (%s, ttl %ds, cover %s)",
+             title ? title : "", playing ? "playing" : "paused", ttl_s,
+             copy || cover_keep ? "yes" : "music face");
+}
+
+void mh_display_clear_spotify(void) {
+    mh_lock();
+    s_spotify_active = false;
+    s_spotify_until_ms = 0;
+    free(s_spotify_cover);
+    s_spotify_cover = NULL;
+    s_spotify_cover_w = s_spotify_cover_h = 0;
+    s_spotify_gen++;
+    s_message_dirty = true;
+    mh_unlock();
+    ESP_LOGI(TAG, "spotify cleared");
+}
+
+bool mh_display_set_weather(const char *condition, bool has_temp,
+                            double temp_c, const char *message, int ttl_s,
+                            const char **face_name_out) {
+    if (!condition) return false;
+    if (strcmp(condition, "auto") == 0) {
+        mh_lock();
+        s_weather_active = false;
+        s_weather_face = FACE_NONE;
+        s_weather_until_ms = 0;
+        s_message_dirty = true;
+        mh_unlock();
+        if (face_name_out) *face_name_out = "auto";
+        ESP_LOGI(TAG, "weather cleared");
+        return true;
+    }
+
+    face_t face;
+    const char *label;
+    const char *fallback;
+    bool mild = false;  // temperature may override the expression
+    if (strcmp(condition, "clear") == 0 || strcmp(condition, "sunny") == 0) {
+        face = FACE_HAPPY;
+        label = "\xe6\x99\xb4\xe5\xa4\xa9";  // 晴天
+        fallback = "\xe4\xbb\x8a\xe5\xa4\xa9\xe9\x81\xa9\xe5\x90\x88"
+                   "\xe5\x87\xba\xe9\x96\x80\xe8\xb5\xb0\xe8\xb5\xb0";
+        mild = true;
+    } else if (strcmp(condition, "cloudy") == 0 ||
+               strcmp(condition, "overcast") == 0 ||
+               strcmp(condition, "partly_cloudy") == 0) {
+        face = FACE_WINK;
+        label = "\xe9\x99\xb0\xe5\xa4\xa9";  // 陰天
+        fallback = "\xe9\x9b\xb2\xe6\x9c\x89\xe9\xbb\x9e\xe5\xa4\x9a";
+        mild = true;
+    } else if (strcmp(condition, "rain") == 0 ||
+               strcmp(condition, "drizzle") == 0) {
+        face = FACE_RAIN;
+        label = "\xe9\x9b\xa8\xe5\xa4\xa9";  // 雨天
+        fallback = "\xe8\xa8\x98\xe5\xbe\x97\xe5\xb8\xb6\xe5\x82\x98";
+    } else if (strcmp(condition, "thunderstorm") == 0 ||
+               strcmp(condition, "storm") == 0) {
+        face = FACE_WORRIED;
+        label = "\xe9\x9b\xb7\xe9\x9b\xa8";  // 雷雨
+        fallback = "\xe7\x9b\xa1\xe9\x87\x8f\xe5\xbe\x85\xe5\x9c\xa8"
+                   "\xe5\xae\xa4\xe5\x85\xa7";
+    } else if (strcmp(condition, "snow") == 0) {
+        face = FACE_COFFEE;
+        label = "\xe4\xb8\x8b\xe9\x9b\xaa";  // 下雪
+        fallback = "\xe6\xb3\xa8\xe6\x84\x8f\xe4\xbf\x9d\xe6\x9a\x96"
+                   "\xe9\x98\xb2\xe6\xbb\x91";
+    } else if (strcmp(condition, "fog") == 0) {
+        face = FACE_THINK;
+        label = "\xe6\x9c\x89\xe9\x9c\xa7";  // 有霧
+        fallback = "\xe5\x87\xba\xe9\x96\x80\xe6\xb3\xa8\xe6\x84\x8f"
+                   "\xe8\xb7\xaf\xe6\xb3\x81";
+    } else if (strcmp(condition, "windy") == 0) {
+        face = FACE_SURPRISE;
+        label = "\xe9\xa2\xa8\xe5\xa4\xa7";  // 風大
+        fallback = "\xe5\xb0\x8f\xe5\xbf\x83\xe5\xbc\xb7\xe9\xa2\xa8";
+        mild = true;
+    } else if (strcmp(condition, "hot") == 0) {
+        face = FACE_SURPRISE;
+        label = "\xe7\x82\x8e\xe7\x86\xb1";  // 炎熱
+        fallback = "\xe5\xa4\x9a\xe5\x96\x9d\xe6\xb0\xb4\xef\xbc\x8c"
+                   "\xe5\x88\xa5\xe6\x9b\xac\xe5\xa4\xaa\xe4\xb9\x85";
+    } else if (strcmp(condition, "cold") == 0) {
+        face = FACE_COFFEE;
+        label = "\xe5\xaf\x92\xe5\x86\xb7";  // 寒冷
+        fallback = "\xe7\xa9\xbf\xe6\x9a\x96\xe4\xb8\x80\xe9\xbb\x9e";
+    } else {
+        return false;
+    }
+    if (mild && has_temp) {
+        if (temp_c >= 32.0) face = FACE_SURPRISE;
+        else if (temp_c <= 12.0) face = FACE_COFFEE;
+    }
+    if (ttl_s <= 0) ttl_s = 7200;
+
+    char text[MH_MESSAGE_MAX];
+    const char *line = message && message[0] ? message : fallback;
+    if (has_temp) {
+        // Round half away from zero without libm.
+        int shown = (int)(temp_c + (temp_c >= 0 ? 0.5 : -0.5));
+        snprintf(text, sizeof(text), "%s %d\xc2\xb0" "C\n%s",
+                 label, shown, line);
+    } else {
+        snprintf(text, sizeof(text), "%s\n%s", label, line);
+    }
+
+    mh_lock();
+    s_weather_active = true;
+    s_weather_face = face;
+    s_weather_until_ms = esp_timer_get_time() / 1000 + (int64_t)ttl_s * 1000;
+    snprintf(s_weather_message, sizeof(s_weather_message), "%s", text);
+    s_message_dirty = true;
+    mh_unlock();
+    if (face_name_out) *face_name_out = FACE_NAMES[face];
+    ESP_LOGI(TAG, "weather: %s -> %s, ttl %ds", condition,
+             FACE_NAMES[face], ttl_s);
+    return true;
+}
+
+void mh_display_asset_updated(bool is_font) {
+    mh_lock();
+    s_asset_reopen = true;
+    if (is_font) s_font_reload = true;
+    s_invalidate = true;
+    s_message_dirty = true;
+    mh_unlock();
+}
+
+// The asset writer's lock: the tick holds it for its whole body, so an
+// in-place overwrite never races a GIF/font read.
+static SemaphoreHandle_t s_file_mutex = NULL;
+static atomic_flag s_file_mutex_init = ATOMIC_FLAG_INIT;
+
+void mh_display_assets_lock(void) {
+    if (!s_file_mutex) {
+        while (atomic_flag_test_and_set(&s_file_mutex_init)) vTaskDelay(1);
+        if (!s_file_mutex) s_file_mutex = xSemaphoreCreateMutex();
+        atomic_flag_clear(&s_file_mutex_init);
+    }
+    if (s_file_mutex) xSemaphoreTake(s_file_mutex, portMAX_DELAY);
+}
+
+void mh_display_assets_unlock(void) {
+    if (s_file_mutex) xSemaphoreGive(s_file_mutex);
 }
 
 // --- Assets: mount, frame buffers, font -----------------------------------
@@ -361,6 +591,10 @@ static bool mh_mount_assets(void) {
     s_status_drawn = false;
     ESP_LOGI(TAG, "assets mounted at " MH_ASSETS_DIR);
     return true;
+}
+
+bool mh_display_ensure_assets(void) {
+    return mh_mount_assets();
 }
 
 // VLW smooth font (LovyanGFX/TFT_eSPI format, all int32 big-endian):
@@ -742,7 +976,14 @@ static bool gif_open_stream(FILE *f, face_t face, const char *label) {
     return true;
 }
 
+// Whether s_gif.f is the custom GIF's stream. An urgent/voice/Spotify
+// interlude opens a named face over it (closing the custom stream); when
+// the interlude ends the custom GIF must reopen from s_playing_buf, not
+// keep playing the interlude's face.
+static bool s_gif_is_custom = false;
+
 static bool gif_open(face_t face) {
+    s_gif_is_custom = false;
     return gif_open_stream(fopen(FACE_FILES[face], "rb"), face,
                            FACE_FILES[face]);
 }
@@ -753,10 +994,14 @@ static bool gif_open(face_t face) {
 // frees the previous playing copy itself, so no stream ever reads freed
 // memory.
 static uint8_t *s_playing_buf = NULL;
+static size_t s_playing_len = 0;
 static uint32_t s_playing_custom_gen = 0;
 static bool gif_open_custom(uint8_t *buf, size_t len, uint32_t gen) {
     s_playing_custom_gen = gen;
-    return gif_open_stream(fmemopen(buf, len, "rb"), FACE_NONE, "custom GIF");
+    bool ok = gif_open_stream(fmemopen(buf, len, "rb"), FACE_NONE,
+                              "custom GIF");
+    s_gif_is_custom = ok;
+    return ok;
 }
 
 // Next byte of LZW image data, or -1 at the block terminator / EOF.
@@ -1030,7 +1275,10 @@ static led_state_t s_prev_state = LED_STATE_BOOT;
 static int64_t s_state_since_ms = 0;
 static bool s_fallback_drawn = false;
 
-int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
+static uint32_t s_spotify_drawn_gen = 0;
+static bool s_spotify_showing = false;  // the cover is what is on screen
+
+static int mh_tick_locked(mh_draw_cb_t draw, void *ctx) {
     if (!draw) return 100;
 
     int64_t now_ms = esp_timer_get_time() / 1000;
@@ -1046,14 +1294,50 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
         s_pick_has_message = false;
         message_dirty = true;
     }
+    if (s_spotify_active && now_ms >= s_spotify_until_ms) {
+        s_spotify_active = false;  // no refresh: playback stopped / agent gone
+        free(s_spotify_cover);
+        s_spotify_cover = NULL;
+        s_spotify_cover_w = s_spotify_cover_h = 0;
+        s_spotify_gen++;
+        message_dirty = true;
+        ESP_LOGI(TAG, "spotify expired; back to automatic");
+    }
+    if (s_weather_active && now_ms >= s_weather_until_ms) {
+        s_weather_active = false;  // stale weather: back to automatic
+        s_weather_face = FACE_NONE;
+        message_dirty = true;
+        ESP_LOGI(TAG, "weather expired; back to automatic");
+    }
     face_t pick = s_pick;
-    bool custom_active = s_custom_buf != NULL || s_playing_buf != NULL;
+    bool custom_active = s_custom_wanted &&
+                         (s_custom_buf != NULL || s_playing_buf != NULL);
     uint32_t custom_gen = s_custom_gen;
+    bool spotify_active = s_spotify_active;
+    bool spotify_has_cover = s_spotify_cover != NULL;
+    uint32_t spotify_gen = s_spotify_gen;
+    bool weather_active = s_weather_active;
+    face_t weather_face = s_weather_face;
+    // Recency: Spotify vs the agent's pick / custom GIF.
+    bool spotify_wins = spotify_active &&
+                        ((pick == FACE_NONE && !custom_active) ||
+                         s_spotify_seq > s_pick_seq);
+    // Weather is ambient: any pick / custom GIF / Spotify display, a
+    // voice state or an urgent state covers it (face and message alike).
+    bool weather_wins = weather_active && pick == FACE_NONE &&
+                        !custom_active && !spotify_active &&
+                        voice == LED_VOICE_IDLE && !state_is_urgent(state);
     memcpy(message,
-           s_custom_has_message ? s_custom_message
+           spotify_wins ? s_spotify_message
+           : s_custom_has_message ? s_custom_message
            : s_pick_has_message ? s_pick_message
-                                : s_message,
+           : weather_wins ? s_weather_message
+                          : s_message,
            sizeof(message));
+    bool asset_reopen = s_asset_reopen;
+    bool font_reload = s_font_reload;
+    s_asset_reopen = false;
+    s_font_reload = false;
     s_message_dirty = false;
     s_invalidate = false;
     mh_unlock();
@@ -1064,12 +1348,20 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
     }
 
     face_t face = face_for_voice(voice);
-    bool play_custom = face == FACE_NONE && custom_active &&
-                       !state_is_urgent(state);
-    if (face == FACE_NONE && pick != FACE_NONE && !state_is_urgent(state)) {
+    bool urgent = state_is_urgent(state);
+    bool show_spotify = face == FACE_NONE && spotify_wins && !urgent;
+    bool play_custom = face == FACE_NONE && custom_active && !urgent &&
+                       !show_spotify;
+    if (face == FACE_NONE && pick != FACE_NONE && !urgent && !show_spotify) {
         face = pick;  // the agent's pick beats the state and idle rotation
     }
-    if (face == FACE_NONE) {
+    if (show_spotify && !spotify_has_cover) {
+        face = FACE_MUSIC;  // no cover: she dances to it instead
+    }
+    if (face == FACE_NONE && weather_wins && !show_spotify) {
+        face = weather_face;  // ambient weather, below pick/Spotify/urgent
+    }
+    if (face == FACE_NONE && !show_spotify) {
         face = face_for_state(state);
         if (state == LED_STATE_WS_CONNECTED &&
             now_ms - s_state_since_ms > MH_IDLE_AFTER_MS) {
@@ -1094,6 +1386,10 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
             if (invalidate || message_dirty || !s_fallback_drawn) {
                 s_fallback_drawn = mh_draw_fallback(draw, ctx);
             }
+            if (s_fallback_drawn &&
+                state == LED_STATE_PAIRING_CONFIRM_REQUIRED) {
+                s_pairing_drawn = true;
+            }
             return 500;
         }
         // s_snapshot is optional: without it disposal 3 keeps the frame.
@@ -1103,16 +1399,37 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
         if (invalidate || message_dirty || !s_fallback_drawn) {
             s_fallback_drawn = mh_draw_fallback(draw, ctx);
         }
+        if (s_fallback_drawn &&
+            state == LED_STATE_PAIRING_CONFIRM_REQUIRED) {
+            s_pairing_drawn = true;
+        }
         return 500;
     }
     s_fallback_drawn = false;
+    if (font_reload) {
+        if (s_font_file) fclose(s_font_file);
+        s_font_file = NULL;
+        free(s_glyphs);
+        s_glyphs = NULL;
+        s_glyph_count = 0;
+        s_font_tried = false;
+        s_status_drawn = false;
+    }
     mh_load_font();
+    if (asset_reopen && s_gif.f && s_playing != FACE_NONE) {
+        fclose(s_gif.f);  // the file under it was replaced in place
+        s_gif.f = NULL;
+        s_playing = FACE_NONE;  // reopened below; a custom GIF is in PSRAM
+    }
 
     mh_dirty_reset();
     if (play_custom &&
-        (custom_gen != s_playing_custom_gen || !s_gif.f)) {
+        (custom_gen != s_playing_custom_gen || !s_gif.f ||
+         !s_gif_is_custom)) {
         // Steal the pending copy; free the previous playing one here, in
-        // the tick task, after closing its stream.
+        // the tick task, after closing its stream. With no pending copy
+        // (an urgent/voice/Spotify interlude covered the custom GIF),
+        // reopen the retained playing copy instead.
         if (s_gif.f) {
             fclose(s_gif.f);
             s_gif.f = NULL;
@@ -1123,15 +1440,21 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
         s_custom_buf = NULL;
         s_custom_len = 0;
         mh_unlock();
-        free(s_playing_buf);
-        s_playing_buf = buf;
-        if (!buf || !gif_open_custom(buf, len, custom_gen)) {
+        if (buf) {
+            free(s_playing_buf);
+            s_playing_buf = buf;
+            s_playing_len = len;
+        }
+        if (!s_playing_buf ||
+            !gif_open_custom(s_playing_buf, s_playing_len, custom_gen)) {
             free(s_playing_buf);
             s_playing_buf = NULL;
+            s_playing_len = 0;
             play_custom = false;  // fall through to the named face
         }
     }
-    if (!play_custom && (face != s_playing || !s_gif.f)) {
+    if (!play_custom && !(show_spotify && spotify_has_cover) &&
+        (face != s_playing || !s_gif.f)) {
         if (!gif_open(face)) {
             // Missing/corrupt expression: blue face area, status bar below,
             // retry the open on a later tick.
@@ -1147,6 +1470,58 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
         }
     }
 
+    if (show_spotify && spotify_has_cover) {
+        // Still cover, centred in the face area, integer-upscaled when
+        // small. Redrawn only when it changes or was covered.
+        if (spotify_gen != s_spotify_drawn_gen || invalidate ||
+            !s_spotify_showing) {
+            mh_lock();
+            const uint16_t *cover = s_spotify_cover;
+            int cw = s_spotify_cover_w, ch = s_spotify_cover_h;
+            uint16_t bg = mh_bg_px();
+            for (int i = 0; i < MH_WIDTH * MH_FACE_ROWS; i++) s_face_fb[i] = bg;
+            if (cover && cw > 0 && ch > 0) {
+                int scale = MH_WIDTH / cw;
+                int scale_h = MH_FACE_ROWS / ch;
+                if (scale_h < scale) scale = scale_h;
+                if (scale < 1) scale = 1;
+                if (scale > 3) scale = 3;
+                int dw = cw * scale, dh = ch * scale;
+                int x0 = (MH_WIDTH - dw) / 2, y0 = (MH_FACE_ROWS - dh) / 2;
+                for (int y = 0; y < dh; y++) {
+                    const uint16_t *src = cover + (size_t)(y / scale) * cw;
+                    uint16_t *dst = s_face_fb + (size_t)(y0 + y) * MH_WIDTH + x0;
+                    for (int x = 0; x < dw; x++) dst[x] = src[x / scale];
+                }
+            }
+            mh_unlock();
+            if (s_gif.f) {
+                fclose(s_gif.f);
+                s_gif.f = NULL;
+            }
+            s_playing = FACE_NONE;
+            bool ok = mh_blit(draw, ctx, s_face_fb, 0, 0, 0,
+                              MH_WIDTH, MH_FACE_ROWS);
+            if (message_dirty || invalidate || !s_status_drawn) {
+                mh_render_status(message);
+                if (!mh_blit(draw, ctx, s_status_fb, MH_STATUS_Y, 0,
+                             MH_STATUS_Y, MH_WIDTH, MH_STATUS_ROWS)) {
+                    ok = false;
+                } else {
+                    s_status_drawn = true;
+                }
+            }
+            if (ok) {
+                s_spotify_drawn_gen = spotify_gen;
+                s_spotify_showing = true;
+            } else {
+                mh_display_invalidate();
+            }
+        }
+        return 500;
+    }
+
+    s_spotify_showing = false;
     int delay_ms = gif_next_frame(&s_gif);
     if (delay_ms < 0) {
         ESP_LOGW(TAG, "GIF decode failed, reopening");
@@ -1172,5 +1547,15 @@ int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
     }
     if (!ok) mh_display_invalidate();  // repaint next tick (e.g. image mode
                                        // covered the screen mid-frame)
+    if (ok && state == LED_STATE_PAIRING_CONFIRM_REQUIRED) {
+        s_pairing_drawn = true;  // the confirm screen really is on show
+    }
+    return delay_ms;
+}
+
+int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
+    mh_display_assets_lock();
+    int delay_ms = mh_tick_locked(draw, ctx);
+    mh_display_assets_unlock();
     return delay_ms;
 }

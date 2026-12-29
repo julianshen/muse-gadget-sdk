@@ -85,6 +85,12 @@ void mh_bridge_led_sleep(bool asleep) {
 
 // Download a GIF into PSRAM and hand it to the display (which copies it).
 static bool mh_fetch_face_url(const char *url, const char *message) {
+    // HTTPS only: a plaintext URL would let anyone on the path swap the
+    // GIF (and the bridge state that carries it is already authenticated).
+    if (strncmp(url, "https://", 8) != 0) {
+        ESP_LOGW(TAG, "face_url rejected (not https): %s", url);
+        return false;
+    }
     esp_http_client_config_t cfg = {
         .url = url,
         .crt_bundle_attach = esp_crt_bundle_attach,
@@ -130,12 +136,21 @@ static void mh_apply_state(cJSON *state) {
     if (cJSON_IsString(face_url) && face_url->valuestring[0]) {
         if (strcmp(face_url->valuestring, s_face_url) != 0 ||
             version != s_face_version) {
-            snprintf(s_face_url, sizeof(s_face_url), "%s", face_url->valuestring);
-            s_face_version = version;
-            if (mh_fetch_face_url(s_face_url, msg)) return;
+            // Record the URL/version only once the download succeeds, so
+            // a failed fetch is retried on the next state push instead of
+            // being remembered as already-playing.
+            if (mh_fetch_face_url(face_url->valuestring, msg)) {
+                snprintf(s_face_url, sizeof(s_face_url), "%s",
+                         face_url->valuestring);
+                s_face_version = version;
+                return;
+            }
             // Fetch failed: fall through to the named face below.
         } else {
-            return;  // same custom GIF already playing
+            // Same custom GIF already playing; the message may still
+            // have changed.
+            mh_display_update_custom_message(msg);
+            return;
         }
     } else if (s_face_url[0]) {
         s_face_url[0] = '\0';  // face_url cleared: back to built-in faces
@@ -160,14 +175,38 @@ static void mh_ws_event(void *arg, esp_event_base_t base, int32_t id, void *data
             break;
         }
         case WEBSOCKET_EVENT_DATA: {
-            if (ev->op_code != 0x01 || ev->data_len <= 0) break;  // text only
-            // State pushes are small; a fragmented frame is reassembled by
-            // only parsing the complete payload.
-            if (ev->payload_offset + ev->data_len < ev->payload_len) break;
-            char *text = strndup(ev->data_ptr, (size_t)ev->data_len);
-            if (!text) break;
-            cJSON *root = cJSON_Parse(text);
-            free(text);
+            // Text frames only, including continuation fragments (0x00):
+            // reassemble the whole payload before parsing, since a state
+            // push can arrive split across fragments.
+            if ((ev->op_code != 0x01 && ev->op_code != 0x00) ||
+                ev->data_len <= 0) {
+                break;
+            }
+            static char *frag = NULL;
+            static size_t frag_len = 0, frag_cap = 0;
+            if (ev->payload_offset == 0) frag_len = 0;
+            if (ev->payload_len > 64 * 1024) {  // state pushes are small
+                frag_len = 0;
+                break;
+            }
+            size_t need = frag_len + (size_t)ev->data_len + 1;
+            if (need > frag_cap) {
+                char *grown = realloc(frag, need);
+                if (!grown) {
+                    frag_len = 0;
+                    break;
+                }
+                frag = grown;
+                frag_cap = need;
+            }
+            memcpy(frag + frag_len, ev->data_ptr, (size_t)ev->data_len);
+            frag_len += (size_t)ev->data_len;
+            if (ev->payload_offset + ev->data_len < ev->payload_len) {
+                break;  // more fragments to come
+            }
+            frag[frag_len] = '\0';
+            frag_len = 0;
+            cJSON *root = cJSON_Parse(frag);
             if (!root) break;
             const cJSON *type = cJSON_GetObjectItem(root, "type");
             if (cJSON_IsString(type) && strcmp(type->valuestring, "state") == 0) {

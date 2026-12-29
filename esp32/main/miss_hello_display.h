@@ -37,6 +37,9 @@ typedef bool (*mh_draw_cb_t)(int x, int y, int w, int h, const uint16_t *buf, vo
 // The connection state and voice state pick the expression; a non-idle
 // voice state wins over the connection state. Any task.
 void mh_display_set_state(led_state_t state);
+// True once the pairing-confirm screen has actually been drawn to the
+// panel (the confirm cue must not report lit before that). Any task.
+bool mh_display_pairing_shown(void);
 void mh_display_set_voice(led_voice_t voice);
 // The status-bar message (the agent's name / title), UTF-8; NULL or ""
 // shows the default name. Redrawn on the next tick. Any task.
@@ -60,6 +63,51 @@ bool mh_display_set_custom_gif(const uint8_t *buf, size_t len,
                                const char *message);
 // Back to the built-in expressions. Any task.
 void mh_display_clear_custom_gif(void);
+// Update only the status-bar message of the playing custom GIF (the GIF
+// itself is unchanged). Any task.
+void mh_display_update_custom_message(const char *message);
+// Spotify now-playing (the miss_hello.set_spotify command): the album
+// cover (packed RGB565 high-byte-first, w x h, copied; NULL clears it and
+// the music expression plays instead) in the face area, "title\nartist"
+// in the status bar. It holds for ttl_s seconds from this call, then
+// returns to automatic on its own, so the agent refreshes it while music
+// plays and simply stops when playback stops. Priority is by recency
+// against a set_face pick / custom GIF: the newer one shows, and when it
+// expires the older one resumes if it is still valid. Voice and urgent
+// states still show through. playing=false with a title shows the track
+// as paused; use mh_display_clear_spotify to leave the mode at once.
+// cover_keep=true keeps the previous cover (a refresh of the same track
+// whose cover was not downloaded again). Any task.
+void mh_display_set_spotify(const char *title, const char *artist,
+                            bool playing, int ttl_s,
+                            const uint16_t *cover, int cover_w, int cover_h,
+                            bool cover_keep);
+void mh_display_clear_spotify(void);
+// Weather face (the miss_hello.set_weather command): condition picks the
+// expression (rain -> rain, clear -> happy, cold -> coffee, hot ->
+// surprise, and so on; a very hot/cold temperature can override a mild
+// condition), and the status bar shows the condition, temperature when
+// given, and `message` or a short default line. It is ambient context,
+// so it sits below a set_face pick / custom GIF, Spotify, voice and
+// urgent states, but above the connection state and idle rotation: when
+// a higher-priority display expires, the weather resumes. ttl_s <= 0
+// uses two hours; condition "auto" clears it at once. On success
+// *face_name_out (when non-NULL) points at the chosen expression name,
+// or "auto" when cleared. False for an unknown condition. Any task.
+bool mh_display_set_weather(const char *condition, bool has_temp,
+                            double temp_c, const char *message, int ttl_s,
+                            const char **face_name_out);
+// An asset file was replaced in place (miss_hello.update_asset): reopen
+// the playing expression on the next tick, and reload the font when
+// is_font. Any task.
+void mh_display_asset_updated(bool is_font);
+// Mount the assets partition if needed (for the asset writer). Any task.
+bool mh_display_ensure_assets(void);
+// Hold off the tick's file access while an asset is being overwritten in
+// place. The tick takes this around its whole body; the writer takes it
+// only for the write itself (downloads happen outside it).
+void mh_display_assets_lock(void);
+void mh_display_assets_unlock(void);
 // Repaint everything on the next tick (after an image covered the screen).
 void mh_display_invalidate(void);
 

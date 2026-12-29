@@ -409,6 +409,7 @@ endif()
 # image from miss_hello_assets/ and flash it with the firmware.
 if(CONFIG_MISS_HELLO_DISPLAY)
     target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_display.c")
+    target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_net.c")
     if(CONFIG_MISS_HELLO_BRIDGE)
         target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_bridge.c")
     endif()
@@ -420,6 +421,14 @@ if(CONFIG_MISS_HELLO_DISPLAY)
     endif()
     idf_component_get_property(mh_littlefs joltwallet__littlefs COMPONENT_LIB)
     target_link_libraries(${COMPONENT_LIB} PRIVATE ${mh_littlefs})
-    littlefs_create_partition_image(assets
-        "${CMAKE_CURRENT_SOURCE_DIR}/miss_hello_assets" FLASH_IN_PROJECT)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/miss_hello_assets")
+        littlefs_create_partition_image(assets
+            "${CMAKE_CURRENT_SOURCE_DIR}/miss_hello_assets" FLASH_IN_PROJECT)
+    else()
+        # The GIF/font binaries may be absent (e.g. a text-only PR); the
+        # firmware still builds and shows the fallback screen, and the
+        # assets partition can be flashed separately once they exist.
+        message(WARNING "miss_hello_assets/ missing: building without the "
+                        "assets partition image")
+    endif()
 endif()

@@ -1027,8 +1027,11 @@ static void lcd_clear_rows(int y0, int y1) {
 static bool led_hw_set_color(rgb_t c) {
 #if CONFIG_MISS_HELLO_DISPLAY
     // The character's expression shows the state; no status bars over her.
+    // Report a write only once the pairing-confirm screen has really been
+    // drawn (and no pushed image covers it), so the confirm cue never
+    // claims to be lit while nothing confirmable is on show.
     (void)c;
-    return s_panel != NULL;
+    return s_panel != NULL && !s_image_mode && mh_display_pairing_shown();
 #endif
     if (!s_panel) return false;
     if (s_dot_drawn) lcd_draw_dot(false);

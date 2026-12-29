@@ -957,8 +957,15 @@ menu "ESP32 Device SDK"
             connection/voice state in the top 214 rows, and the agent's
             name in a 16 px CJK font on a deep-blue status bar below. The
             agent can also pick the expression (and a status-bar message)
-            itself with the miss_hello.set_face command. The
-            GIFs and font are read from the littlefs "assets" partition
+            itself with the miss_hello.set_face command, show the
+            weather as an ambient expression (condition, temperature and
+            a line, auto-clearing) with miss_hello.set_weather, show
+            Spotify now-playing (cover art + title/artist, auto-clearing
+            without refreshes) with miss_hello.set_spotify, and replace
+            the GIF expressions or font over the network with
+            miss_hello.update_asset (validated before replacing, so the
+            weekly outfit needs no USB reflash). The GIFs and font are
+            read from the littlefs "assets" partition
             (main/miss_hello_assets/), so this needs
             partitions_waveshare_s3_lcd_147b.csv; without the assets the
             screen degrades to plain blue and the gadget still works.
