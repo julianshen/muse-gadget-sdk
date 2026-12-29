@@ -399,3 +399,14 @@ elseif(CONFIG_MUSE_PIXEL_AVATAR)
     idf_component_get_property(avatar_littlefs joltwallet__littlefs COMPONENT_LIB)
     target_link_libraries(${COMPONENT_LIB} PRIVATE ${avatar_littlefs})
 endif()
+
+# The Miss Hello display (Waveshare ESP32-S3-LCD-1.47B) reads its GIF
+# expressions and CJK font from the littlefs "assets" partition; build the
+# image from miss_hello_assets/ and flash it with the firmware.
+if(CONFIG_MISS_HELLO_DISPLAY)
+    target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_display.c")
+    idf_component_get_property(mh_littlefs joltwallet__littlefs COMPONENT_LIB)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE ${mh_littlefs})
+    littlefs_create_partition_image(assets
+        "${CMAKE_CURRENT_SOURCE_DIR}/miss_hello_assets" FLASH_IN_PROJECT)
+endif()

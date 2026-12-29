@@ -37,6 +37,12 @@ session to Muse. The rest depends on the hardware.
 | **[OLIGHKER-ESP32-AIO-01-EPD420-4C-MUSE](olighker-esp32-aio-01-epd420-4c-muse.md)** | ESP32 | 4.2″ 400×300 four-color e-paper | 4 MB / none | [Panel wiki](https://olighker.com/wiki/4.2_inch_E-Paper_4c_Display) | — |
 | **Waveshare ESP32-C6-LCD-1.47** | ESP32-C6 | 1.47" 172×320 LCD (ST7789) | 4 MB / none | [Waveshare wiki](https://www.waveshare.com/wiki/ESP32-C6-LCD-1.47) | [Waveshare](https://www.waveshare.com/esp32-c6-lcd-1.47.htm) |
 | **Waveshare ESP32-S3-LCD-1.47B** | ESP32-S3 | 1.47" 172×320 LCD (ST7789) | 16 MB / 8 MB | [Waveshare wiki](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.47B) | [Waveshare](https://www.waveshare.com/esp32-s3-lcd-1.47b.htm) |
+
+The Waveshare ESP32-S3-LCD-1.47B overlay enables the Miss Hello character
+display (`CONFIG_MISS_HELLO_DISPLAY`): GIF expressions per connection/voice
+state plus a CJK status bar, read from the littlefs `assets` partition
+(`main/miss_hello_assets/`, `partitions_waveshare_s3_lcd_147b.csv`) instead
+of the pixel avatar and status bars.
 | **ESP32-2432S028 Cheap Yellow Display** (experimental) | ESP32 | 2.8" 240×320 LCD | 4 MB / none | — | [AliExpress](https://www.aliexpress.com/wholesale?SearchText=ESP32-2432S028) |
 | **ESP32-C3 with 0.42" OLED** | ESP32-C3 | 0.42" 72×40 OLED (SSD1306), text only | 4 MB / none | — | — |
 | **M5Stack CoreMatrix** | ESP32-C61 | 16×16 white TM1680 LED matrix | 16 MB / 8 MB | [M5 docs](https://docs.m5stack.com/en/core/CoreMatrix), [setup](m5stack-corematrix.md) | — |

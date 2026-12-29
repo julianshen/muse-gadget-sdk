@@ -15,6 +15,9 @@
  */
 
 #include "led_status.h"
+#if CONFIG_MISS_HELLO_DISPLAY
+#include "miss_hello_display.h"
+#endif
 #include "link_pairing.h"
 #include "muse_bootguard.h"
 #include "muse_local_press.h"
@@ -1022,6 +1025,11 @@ static void lcd_clear_rows(int y0, int y1) {
 }
 
 static bool led_hw_set_color(rgb_t c) {
+#if CONFIG_MISS_HELLO_DISPLAY
+    // The character's expression shows the state; no status bars over her.
+    (void)c;
+    return s_panel != NULL;
+#endif
     if (!s_panel) return false;
     if (s_dot_drawn) lcd_draw_dot(false);
     if (s_bars_drawn && memcmp(&c, &s_bar_color, sizeof(c)) == 0) return true;
@@ -1039,6 +1047,9 @@ static bool led_hw_set_color(rgb_t c) {
 
 // Connected: blank the bars and show the green dot instead.
 static void led_hw_set_connected(void) {
+#if CONFIG_MISS_HELLO_DISPLAY
+    return;  // the happy/idle expressions show the connection instead
+#endif
     if (!s_panel || s_dot_drawn) return;
     led_hw_set_color(COLOR_OFF);
     lcd_draw_dot(true);
@@ -1049,6 +1060,12 @@ static void led_hw_set_connected(void) {
 // ASCII show as '?'. Skipped while an image is shown. Uses s_bar_buf: LED
 // task only.
 static void led_hw_set_title(const char *text) {
+#if CONFIG_MISS_HELLO_DISPLAY
+    // The status bar renders it in the CJK font (no more '?' for 哈囉);
+    // the animation task redraws it on its next tick.
+    mh_display_set_message(text);
+    return;
+#endif
     if (!s_panel) return;
     const int adv = PIXEL_FONT_WIDTH + 1;
     int n = (int)strlen(text);
@@ -1087,6 +1104,7 @@ static void led_hw_set_title(const char *text) {
     }
 }
 
+#if !CONFIG_MISS_HELLO_DISPLAY
 // Skipped while an image is shown. s_anim_buf is shared with image drawing, so
 // each stripe is filled and sent under s_lcd_lock.
 static void lcd_draw_anim_frame(const uint8_t *cells) {
@@ -1116,7 +1134,42 @@ static void lcd_draw_anim_frame(const uint8_t *cells) {
         xSemaphoreGive(s_lcd_lock);
     }
 }
+#endif  // !CONFIG_MISS_HELLO_DISPLAY
 
+#if CONFIG_MISS_HELLO_DISPLAY
+// mh_display_tick's draw callback: copy each chunk into DMA memory
+// (s_anim_buf, as image drawing does) and send it under s_lcd_lock.
+// Skipped while an image is on show, so the GIF pauses behind it.
+static bool mh_draw_rect(int x, int y, int w, int h, const uint16_t *buf, void *ctx) {
+    (void)ctx;
+    if (!s_panel || w <= 0 || h <= 0) return false;
+    int rows_per = LCD_ANIM_BUF_PIXELS / w;
+    if (rows_per < 1) return false;
+    xSemaphoreTake(s_lcd_lock, portMAX_DELAY);
+    bool ok = !s_image_mode;
+    for (int done = 0; ok && done < h; done += rows_per) {
+        int rows = h - done < rows_per ? h - done : rows_per;
+        memcpy(s_anim_buf, buf + (size_t)done * w, (size_t)w * rows * sizeof(uint16_t));
+        ok = lcd_draw(x, y + done, x + w, y + done + rows, s_anim_buf);
+    }
+    xSemaphoreGive(s_lcd_lock);
+    return ok;
+}
+
+static void anim_task(void *arg) {
+    (void)arg;
+    for (;;) {
+        if (s_image_mode) {  // an image covers the screen: pause the GIF
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        int delay_ms = mh_display_tick(mh_draw_rect, NULL);
+        if (delay_ms < 10) delay_ms = 10;
+        if (delay_ms > 1000) delay_ms = 1000;
+        vTaskDelay(pdMS_TO_TICKS(delay_ms));
+    }
+}
+#else
 static void anim_task(void *arg) {
     TickType_t wake = xTaskGetTickCount();
     for (int frame = 0;; frame = (frame + 1) % HAPPY_ANIM_FRAMES) {
@@ -1124,6 +1177,7 @@ static void anim_task(void *arg) {
         xTaskDelayUntil(&wake, pdMS_TO_TICKS(HAPPY_ANIM_FRAME_MS));
     }
 }
+#endif
 
 #if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341
 static esp_err_t lcd_panel_init(void) {
@@ -1527,7 +1581,13 @@ static bool led_hw_init(void) {
     gpio_set_level(LCD_PIN_BL, 1);
 
     // Lower priority than the LED task so status changes are never delayed.
-    xTaskCreate(anim_task, "lcd_anim", 2560, NULL, 1, NULL);
+#if CONFIG_MISS_HELLO_DISPLAY
+    // GIF decode + littlefs/stdio reads need more than the pixel avatar.
+    const uint32_t anim_stack = 6144;
+#else
+    const uint32_t anim_stack = 2560;
+#endif
+    xTaskCreate(anim_task, "lcd_anim", anim_stack, NULL, 1, NULL);
 
     ESP_LOGI(TAG, "LED status ready: " LCD_NAME " %dx%d display (BL=%d)",
              LCD_H_RES, LCD_V_RES, LCD_PIN_BL);
@@ -1958,6 +2018,9 @@ void led_status_set_state(led_state_t state) {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_state = state;
     xSemaphoreGive(s_mutex);
+#if CONFIG_MISS_HELLO_DISPLAY
+    mh_display_set_state(state);
+#endif
 }
 
 void led_status_set_bench(bool on) {
@@ -1982,6 +2045,9 @@ void led_status_set_voice(led_voice_t voice) {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_voice = voice;
     xSemaphoreGive(s_mutex);
+#if CONFIG_MISS_HELLO_DISPLAY
+    mh_display_set_voice(voice);
+#endif
     if (s_task) xTaskNotifyGive(s_task);
 }
 
@@ -2112,6 +2178,9 @@ void led_status_show_animation(void) {
     }
     xSemaphoreGive(s_lcd_lock);
     if (!was_image) return;
+#if CONFIG_MISS_HELLO_DISPLAY
+    mh_display_invalidate();  // repaint the character and status bar
+#endif
     // The animation resumes by itself; the title needs a redraw.
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_title_dirty = true;

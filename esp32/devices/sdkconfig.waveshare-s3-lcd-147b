@@ -40,3 +40,10 @@ CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 # BOOT button, active low.
 CONFIG_HOMEHUB_BUTTON_GPIO=0
 CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789=y
+
+# Miss Hello character display: GIF expressions + CJK status bar from the
+# littlefs "assets" partition (main/miss_hello_assets/). The board's own
+# partition table gives dual-OTA 3 MB app slots and assets the rest of the
+# 16 MB flash; the table still lives at offset 0x10000 (sdkconfig.defaults).
+CONFIG_MISS_HELLO_DISPLAY=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_waveshare_s3_lcd_147b.csv"

@@ -1,0 +1,31 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Name,    Type, SubType,  Offset,   Size,     Flags
+# Waveshare ESP32-S3-LCD-1.47B with the Miss Hello display
+# (CONFIG_MISS_HELLO_DISPLAY): 16 MB flash. The pre-app partitions match
+# partitions.csv (the table itself lives at
+# CONFIG_PARTITION_TABLE_OFFSET=0x10000, so they start at 0x11000). Dual-OTA
+# app slots of 3 MB each, then the littlefs "assets" partition (GIF
+# expressions + CJK font, main/miss_hello_assets/) in the rest of the
+# flash. There are no prod_data/prod_bak partitions: this is a stock
+# Waveshare board, not a manufactured Muse device. NOTE: switching a
+# device to this table from partitions.csv is a re-flash boundary (the app
+# slots move and shrink/grow); it cannot OTA across.
+nvs,       data, nvs,      0x11000,  0x6000,
+otadata,   data, ota,      0x17000,  0x2000,
+phy_init,  data, phy,      0x19000,  0x1000,
+ota_0,     app,  ota_0,    0x20000,  3M,
+ota_1,     app,  ota_1,    0x320000, 3M,
+assets,    data, littlefs, 0x620000, 0x9E0000,

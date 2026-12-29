@@ -948,6 +948,26 @@ menu "ESP32 Device SDK"
             agent name (a still status screen on e-paper), and the display.*
             commands.
 
+    config MISS_HELLO_DISPLAY
+        bool "Miss Hello character display (Waveshare ESP32-S3-LCD-1.47B)"
+        depends on HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789
+        help
+            Replace the pixel avatar, status bars and ASCII title with the
+            Miss Hello character: an animated GIF expression for each
+            connection/voice state in the top 214 rows, and the agent's
+            name in a 16 px CJK font on a deep-blue status bar below. The
+            GIFs and font are read from the littlefs "assets" partition
+            (main/miss_hello_assets/), so this needs
+            partitions_waveshare_s3_lcd_147b.csv; without the assets the
+            screen degrades to plain blue and the gadget still works.
+
+    # Always defined, so main/idf_component.yml can key the littlefs
+    # dependency on it (an invisible bool is absent from sdkconfig).
+    config MISS_HELLO_DEPS
+        string
+        default "y" if MISS_HELLO_DISPLAY
+        default "n"
+
     config HOMEHUB_VOICE
         bool "Push-to-talk voice chat"
         depends on SPIRAM
