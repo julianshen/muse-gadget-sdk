@@ -39,6 +39,9 @@
 #if CONFIG_MISS_HELLO_BRIDGE
 #include "miss_hello_bridge.h"
 #endif
+#if CONFIG_MISS_HELLO_EVENT_REPORT
+#include "miss_hello_event.h"
+#endif
 
 static const char *TAG = "mh_imu";
 
@@ -81,6 +84,9 @@ static void send_event(const char *event) {
     ESP_LOGI(TAG, "event %s", event);
 #if CONFIG_MISS_HELLO_BRIDGE
     mh_bridge_send_event(event);
+#endif
+#if CONFIG_MISS_HELLO_EVENT_REPORT
+    mh_event_report(event);
 #endif
 }
 

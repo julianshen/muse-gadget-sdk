@@ -55,3 +55,7 @@ CONFIG_MISS_HELLO_BRIDGE=y
 
 # QMI8658 IMU interactions: knock/shake/flip reactions + bridge events.
 CONFIG_MISS_HELLO_IMU=y
+
+# Gestures + BOOT button also reported to Muse over the official
+# session (POST /chat/stream, coalesced), beside the bridge events.
+CONFIG_MISS_HELLO_EVENT_REPORT=y

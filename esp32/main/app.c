@@ -95,6 +95,9 @@
 #if CONFIG_MISS_HELLO_IMU
 #include "miss_hello_imu.h"
 #endif
+#if CONFIG_MISS_HELLO_EVENT_REPORT
+#include "miss_hello_event.h"
+#endif
 #include "session_image.h"
 #include "daily_wake.h"
 #include "sound_play.h"
@@ -5987,6 +5990,9 @@ static void on_button_short_press(void) {
 
 #if CONFIG_MISS_HELLO_BRIDGE
     mh_bridge_send_event("tap");
+#endif
+#if CONFIG_MISS_HELLO_EVENT_REPORT
+    mh_event_report("button");
 #endif
 #if CONFIG_HOMEHUB_DAILY_WAKE_REFRESH
     daily_wake_refresh_press(button_press_held_at_start());   // the daily wake's refresh (daily_wake.h)
