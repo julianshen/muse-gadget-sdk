@@ -28,6 +28,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
 
 #include "esp_err.h"
@@ -38,6 +39,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 
 static const char *TAG = "miss_hello";
 
@@ -248,6 +250,12 @@ static bool s_weather_active = false;
 static face_t s_weather_face = FACE_NONE;
 static int64_t s_weather_until_ms = 0;
 static char s_weather_message[MH_MESSAGE_MAX] = "";
+// Bedtime mode (mh_display_set_sleep): manual override -1 off / 0 auto
+// (schedule) / 1 on; s_sleep_active and s_dimmed are recomputed every
+// tick for the IMU, backlight and RGB LED to poll.
+static int s_sleep_override = 0;
+static volatile bool s_sleep_active = false;
+static volatile bool s_dimmed = false;
 // Asset replacement (mh_display_asset_updated): reopen / reload on tick.
 static bool s_asset_reopen = false;
 static bool s_font_reload = false;
@@ -518,6 +526,62 @@ bool mh_display_set_weather(const char *condition, bool has_temp,
              FACE_NAMES[face], ttl_s);
     return true;
 }
+
+bool mh_display_set_sleep(const char *mode) {
+    if (!mode) return false;
+    int override;
+    if (strcmp(mode, "on") == 0) override = 1;
+    else if (strcmp(mode, "off") == 0) override = -1;
+    else if (strcmp(mode, "auto") == 0) override = 0;
+    else return false;
+    mh_lock();
+    s_sleep_override = override;
+    s_message_dirty = true;
+    mh_unlock();
+    ESP_LOGI(TAG, "sleep mode: %s", mode);
+    return true;
+}
+
+bool mh_display_sleep_active(void) { return s_sleep_active; }
+bool mh_display_dimmed(void) { return s_dimmed; }
+
+bool mh_display_sleep_wake(void) {
+    if (!s_sleep_active) return false;
+    // Startled, then shy: two picks back to back would need a timer, so
+    // one shy pick with the woken message reads best on the small panel.
+    mh_display_set_face("shy",
+                        "\xe5\x97\xaf\xe2\x80\xa6\xe8\xa2\xab\xe4\xbd\xa0"
+                        "\xe5\x90\xb5\xe9\x86\x92\xe4\xba\x86",  // 嗯…被你吵醒了
+#if CONFIG_MISS_HELLO_SLEEP
+                        CONFIG_MISS_HELLO_SLEEP_WAKE_S);
+#else
+                        6);
+#endif
+    ESP_LOGI(TAG, "sleep: woken by double knock");
+    return true;
+}
+
+#if CONFIG_MISS_HELLO_SLEEP
+// In the bedtime window by the wall clock? The clock is SNTP-set by
+// device-key auth; before that (or with a nonsense year) stay awake.
+static bool mh_sleep_scheduled(void) {
+    time_t now = time(NULL);
+    if (now < 1735689600) return false;  // before 2025: clock not set
+    static bool tz_set = false;
+    if (!tz_set) {
+        setenv("TZ", CONFIG_MISS_HELLO_SLEEP_TZ, 1);
+        tzset();
+        tz_set = true;
+    }
+    struct tm tm;
+    if (!localtime_r(&now, &tm)) return false;
+    int start = CONFIG_MISS_HELLO_SLEEP_START_HOUR;
+    int end = CONFIG_MISS_HELLO_SLEEP_END_HOUR;
+    if (start == end) return false;
+    return start < end ? (tm.tm_hour >= start && tm.tm_hour < end)
+                       : (tm.tm_hour >= start || tm.tm_hour < end);
+}
+#endif
 
 void mh_display_asset_updated(bool is_font) {
     mh_lock();
@@ -1283,6 +1347,9 @@ static int mh_tick_locked(mh_draw_cb_t draw, void *ctx) {
 
     int64_t now_ms = esp_timer_get_time() / 1000;
     char message[MH_MESSAGE_MAX];
+#if CONFIG_MISS_HELLO_SLEEP
+    bool sleep_scheduled = mh_sleep_scheduled();
+#endif
     mh_lock();
     led_state_t state = s_state;
     led_voice_t voice = s_voice;
@@ -1318,6 +1385,7 @@ static int mh_tick_locked(mh_draw_cb_t draw, void *ctx) {
     uint32_t spotify_gen = s_spotify_gen;
     bool weather_active = s_weather_active;
     face_t weather_face = s_weather_face;
+    int sleep_override = s_sleep_override;
     // Recency: Spotify vs the agent's pick / custom GIF.
     bool spotify_wins = spotify_active &&
                         ((pick == FACE_NONE && !custom_active) ||
@@ -1327,11 +1395,35 @@ static int mh_tick_locked(mh_draw_cb_t draw, void *ctx) {
     bool weather_wins = weather_active && pick == FACE_NONE &&
                         !custom_active && !spotify_active &&
                         voice == LED_VOICE_IDLE && !state_is_urgent(state);
+#if CONFIG_MISS_HELLO_SLEEP
+    // Bedtime: forced, or the nightly schedule (checked each tick; the
+    // wall-clock read is cheap next to a GIF frame). It sits below a
+    // pick / custom GIF / Spotify / voice / urgent state (those show
+    // through undimmed, e.g. the double-knock wake reaction) and above
+    // weather, the connection state and the idle rotation.
+    bool sleep_active = sleep_override > 0 ||
+                        (sleep_override == 0 && sleep_scheduled);
+#else
+    bool sleep_active = sleep_override > 0;
+#endif
+    bool sleep_showing = sleep_active && pick == FACE_NONE &&
+                         !custom_active && !spotify_active &&
+                         voice == LED_VOICE_IDLE && !state_is_urgent(state);
+    if (sleep_active != s_sleep_active) {
+        ESP_LOGI(TAG, "sleep %s", sleep_active ? "on" : "off");
+        message_dirty = true;
+    }
+    s_sleep_active = sleep_active;
+    s_dimmed = sleep_showing;
+    if (sleep_showing) weather_wins = false;
     memcpy(message,
            spotify_wins ? s_spotify_message
            : s_custom_has_message ? s_custom_message
            : s_pick_has_message ? s_pick_message
            : weather_wins ? s_weather_message
+           : sleep_showing ? "\xe6\x99\x9a\xe5\xae\x89\xef\xbc\x8c"
+                             "Julian\n\xe6\x98\x8e\xe5\xa4\xa9\xe8\xa6\x8b"
+                             // 晚安，Julian / 明天見
                           : s_message,
            sizeof(message));
     bool asset_reopen = s_asset_reopen;
@@ -1360,6 +1452,9 @@ static int mh_tick_locked(mh_draw_cb_t draw, void *ctx) {
     }
     if (face == FACE_NONE && weather_wins && !show_spotify) {
         face = weather_face;  // ambient weather, below pick/Spotify/urgent
+    }
+    if (face == FACE_NONE && sleep_showing && !show_spotify) {
+        face = FACE_SLEEP;  // bedtime, above weather/state/idle
     }
     if (face == FACE_NONE && !show_spotify) {
         face = face_for_state(state);

@@ -97,6 +97,23 @@ void mh_display_clear_spotify(void);
 bool mh_display_set_weather(const char *condition, bool has_temp,
                             double temp_c, const char *message, int ttl_s,
                             const char **face_name_out);
+// Bedtime mode (CONFIG_MISS_HELLO_SLEEP, the miss_hello.set_sleep
+// command): mode "on" forces sleep, "off" forces awake, "auto" follows
+// the nightly schedule (start/end hours in the configured time zone).
+// While asleep she shows the sleep expression dimmed; an agent pick,
+// Spotify, voice or an urgent state shows through undimmed and sleep
+// resumes after. False for an unknown mode. Any task.
+bool mh_display_set_sleep(const char *mode);
+// True while bedtime mode is in effect (schedule or forced on). Any task.
+bool mh_display_sleep_active(void);
+// True while the screen should be dimmed: asleep and nothing
+// higher-priority (pick / Spotify / voice / urgent) is showing. The
+// backlight and RGB LED follow this. Any task.
+bool mh_display_dimmed(void);
+// A double knock while asleep: startled awake for a few seconds
+// (surprise, then shy), then back to sleep. No-op when not asleep.
+// Returns true when it woke her. Any task.
+bool mh_display_sleep_wake(void);
 // An asset file was replaced in place (miss_hello.update_asset): reopen
 // the playing expression on the next tick, and reload the font when
 // is_font. Any task.

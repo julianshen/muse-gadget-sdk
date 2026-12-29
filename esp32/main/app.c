@@ -5392,6 +5392,23 @@ static cJSON *on_ws_command(
                                     ? 0 : ttl_s > 0 ? ttl_s : 7200);
         return result;
     }
+    if (strcmp(command, "miss_hello.set_sleep") == 0) {
+        cJSON *mode = cJSON_GetObjectItem(params, "mode");
+        if (!cJSON_IsString(mode) || !mode->valuestring ||
+            !mh_display_set_sleep(mode->valuestring)) {
+            return command_error("invalid_params",
+                                 "mode must be on, off, or auto");
+        }
+        led_status_show_animation();
+        cJSON *result = cJSON_CreateObject();
+        cJSON_AddBoolToObject(result, "ok", true);
+        cJSON_AddStringToObject(result, "mode", mode->valuestring);
+        cJSON_AddBoolToObject(result, "sleeping",
+                              strcmp(mode->valuestring, "on") == 0 ||
+                                  (strcmp(mode->valuestring, "auto") == 0 &&
+                                   mh_display_sleep_active()));
+        return result;
+    }
     if (strcmp(command, "miss_hello.set_spotify") == 0 ||
         strcmp(command, "miss_hello.update_asset") == 0) {
         // Downloads (cover art / assets) run on miss_hello_net.c's worker;

@@ -60,3 +60,7 @@ CONFIG_MISS_HELLO_IMU=y
 # Gestures + BOOT button also reported to Muse over the official
 # session (POST /chat/stream, coalesced), beside the bridge events.
 CONFIG_MISS_HELLO_EVENT_REPORT=y
+
+# Bedtime mode: 23:00-07:00 Taiwan time she sleeps dimmed; a double
+# knock wakes her briefly. Hours/TZ/dim are Kconfig-tunable.
+CONFIG_MISS_HELLO_SLEEP=y

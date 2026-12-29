@@ -49,6 +49,9 @@
 #include "pixel_font.h"
 #elif CONFIG_HOMEHUB_DISPLAY
 #include "driver/gpio.h"
+#if CONFIG_MISS_HELLO_DISPLAY
+#include "driver/ledc.h"
+#endif
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_ops.h"
 #include "happy_anim.h"
@@ -1159,9 +1162,27 @@ static bool mh_draw_rect(int x, int y, int w, int h, const uint16_t *buf, void *
     return ok;
 }
 
+// Backlight PWM (bedtime dimming): full duty normally, dimmed while
+// mh_display_dimmed(). Set up in led_hw_init; -1 duty = not yet applied.
+static int s_bl_duty = -1;
+static void mh_backlight_apply(void) {
+#if CONFIG_MISS_HELLO_SLEEP
+    int percent = mh_display_dimmed() ? CONFIG_MISS_HELLO_SLEEP_DIM_PERCENT
+                                      : 100;
+#else
+    int percent = 100;
+#endif
+    int duty = percent * 1023 / 100;
+    if (duty == s_bl_duty) return;
+    s_bl_duty = duty;
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, (uint32_t)duty);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
 static void anim_task(void *arg) {
     (void)arg;
     for (;;) {
+        mh_backlight_apply();
         if (s_image_mode) {  // an image covers the screen: pause the GIF
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
@@ -1576,12 +1597,34 @@ static bool led_hw_init(void) {
         return false;
     }
 
+#if CONFIG_MISS_HELLO_DISPLAY
+    // Backlight on LEDC PWM so bedtime mode can dim it (full duty until
+    // the animation task first applies mh_backlight_apply()).
+    ledc_timer_config_t bl_timer = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_10_BIT,
+        .timer_num = LEDC_TIMER_0,
+        .freq_hz = 5000,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ledc_timer_config(&bl_timer);
+    ledc_channel_config_t bl_chan = {
+        .gpio_num = LCD_PIN_BL,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_0,
+        .timer_sel = LEDC_TIMER_0,
+        .duty = 1023,
+        .hpoint = 0,
+    };
+    ledc_channel_config(&bl_chan);
+#else
     gpio_config_t bl_cfg = {
         .pin_bit_mask = 1ULL << LCD_PIN_BL,
         .mode = GPIO_MODE_OUTPUT,
     };
     gpio_config(&bl_cfg);
     gpio_set_level(LCD_PIN_BL, 1);
+#endif
 
     // Lower priority than the LED task so status changes are never delayed.
 #if CONFIG_MISS_HELLO_DISPLAY

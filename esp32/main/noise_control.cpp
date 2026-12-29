@@ -2660,6 +2660,21 @@ static char *build_register_json(void) {
             "timeout_ms", 30000);
     }
     {
+        // Bedtime mode: force sleep / awake, or back to the schedule.
+        cJSON *sleep_required = cJSON_CreateObject();
+        cJSON_AddItemToObject(sleep_required, "mode",
+                              string_param("on (sleep now), off (stay "
+                                           "awake), or auto (nightly "
+                                           "schedule)."));
+        add_command(commands, "miss_hello.set_sleep",
+                    "Miss Hello's bedtime mode: at night she sleeps "
+                    "(sleep expression, screen dimmed, LED off) and a "
+                    "double knock wakes her briefly. mode=on forces "
+                    "sleep, off forces awake, auto follows the "
+                    "schedule. set_face/Spotify still show through.",
+                    sleep_required, nullptr);
+    }
+    {
         // Asset OTA: replace expression GIFs / the font over the
         // network (the weekly outfit) instead of a USB reflash.
         cJSON *asset_optional = cJSON_CreateObject();

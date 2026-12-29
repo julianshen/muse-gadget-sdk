@@ -190,7 +190,9 @@ static void mh_imu_task(void *arg) {
         // Quiet for a while: resolve single vs double knock.
         if (pending_taps > 0 && now - last_tap_at > MH_TAP_RESOLVE_MS) {
             if (pending_taps >= 2) {
-                react("happy", 3);
+                // Asleep, a double knock wakes her briefly instead of
+                // the usual happy reaction; she drifts back to sleep.
+                if (!mh_display_sleep_wake()) react("happy", 3);
                 send_event("double_tap");
             } else {
                 react("wink", 3);

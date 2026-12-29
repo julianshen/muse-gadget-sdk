@@ -970,6 +970,53 @@ menu "ESP32 Device SDK"
             partitions_waveshare_s3_lcd_147b.csv; without the assets the
             screen degrades to plain blue and the gadget still works.
 
+    config MISS_HELLO_SLEEP
+        bool "Miss Hello bedtime mode (night sleep face, dimmed)"
+        depends on MISS_HELLO_DISPLAY
+        default y
+        help
+            Between the start and end hours (local time,
+            MISS_HELLO_SLEEP_TZ) she sleeps: the sleep expression,
+            backlight dimmed to MISS_HELLO_SLEEP_DIM_PERCENT and the
+            RGB LED held off. A double knock wakes her briefly
+            (startled, "you woke me") and she drifts back to sleep.
+            An agent pick / Spotify / urgent state still shows
+            through (undimmed) and sleep resumes after. The agent can
+            force it with miss_hello.set_sleep (on/off/auto). Needs
+            the wall clock (SNTP via device-key auth); until the
+            clock is sane the schedule stays off.
+
+    if MISS_HELLO_SLEEP
+
+    config MISS_HELLO_SLEEP_START_HOUR
+        int "Bedtime start hour (local, 0-23)"
+        range 0 23
+        default 23
+
+    config MISS_HELLO_SLEEP_END_HOUR
+        int "Bedtime end hour (local, 0-23)"
+        range 0 23
+        default 7
+
+    config MISS_HELLO_SLEEP_TZ
+        string "Bedtime time zone (POSIX TZ)"
+        default "CST-8"
+        help
+            The local time the bedtime window is in, as a POSIX TZ
+            string: "CST-8" is Taiwan (UTC+8, no DST).
+
+    config MISS_HELLO_SLEEP_DIM_PERCENT
+        int "Backlight percent while asleep"
+        range 1 100
+        default 15
+
+    config MISS_HELLO_SLEEP_WAKE_S
+        int "Seconds a double knock wakes her for"
+        range 1 60
+        default 6
+
+    endif
+
     config MISS_HELLO_BRIDGE
         bool "Miss Hello Cloudflare bridge (second channel)"
         depends on MISS_HELLO_DISPLAY
