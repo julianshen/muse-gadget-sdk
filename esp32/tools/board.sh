@@ -58,6 +58,8 @@
 #              ESP32-S3 N16R8 dev board + INMP441 mic (push-to-talk, no display)
 #   waveshare-c6-lcd-147
 #              Waveshare ESP32-C6-LCD-1.47 with a 172x320 status screen
+#   waveshare-s3-lcd-147b
+#              Waveshare ESP32-S3-LCD-1.47B with a 172x320 status screen
 #   waveshare-s3-epaper-154
 #              Waveshare ESP32-S3-1.54inch-ePaper V2 with a 200x200 e-paper
 #   waveshare-s3-epaper-154g
@@ -147,6 +149,12 @@ case "$BOARD" in
     TARGET=esp32c6
     DEFAULTS="$DEFAULTS;devices/sdkconfig.$BOARD"
     # The C6's own USB-Serial-JTAG.
+    PORTS="/dev/cu.usbmodem* /dev/ttyACM*"
+    ;;
+  waveshare-s3-lcd-147b)
+    TARGET=esp32s3
+    DEFAULTS="$DEFAULTS;devices/sdkconfig.$BOARD"
+    # The S3's own USB-Serial-JTAG.
     PORTS="/dev/cu.usbmodem* /dev/ttyACM*"
     ;;
   espressif-s3-devkitc-1)

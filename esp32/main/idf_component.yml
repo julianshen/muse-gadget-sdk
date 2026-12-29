@@ -13,6 +13,12 @@
 # limitations under the License.
 
 dependencies:
+  # The Miss Hello display's "assets" partition (GIF expressions + CJK
+  # font). Same range as components/muse, which uses it for avatar files.
+  joltwallet/littlefs:
+    version: "^1.23"
+    rules:
+      - if: '$CONFIG{MISS_HELLO_DEPS} == "y"'
   espressif/esp_websocket_client: "~1.2"
   espressif/cjson: "~1.7"
   espressif/led_strip: "~3.0"

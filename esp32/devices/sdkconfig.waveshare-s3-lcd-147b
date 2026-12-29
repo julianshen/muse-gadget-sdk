@@ -1,0 +1,66 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Waveshare ESP32-S3-LCD-1.47B: ST7789 LCD (172x320, SPI), QMI8658 IMU,
+# RGB LED, BOOT button. Status-screen board: shows state on the display with
+# edge bars and animation, like the ESP32-C6-LCD-1.47 but on an ESP32-S3R8
+# with 16 MB flash and 8 MB octal PSRAM, so the home-network tunnel stays on.
+# No touch, no microphone or speaker. Load last, after sdkconfig.defaults.
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_MUSE_DEVICE_MODEL_ID="muse-gadget-waveshare-s3-lcd-147b"
+CONFIG_MUSE_DEVICE_MODEL_NAME="Waveshare ESP32-S3-LCD-1.47B"
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# 16 MB flash, conservative DIO mode.
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
+
+# 8 MB octal PSRAM holds the TLS buffers and keeps the tunnel on.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_MODE_QUAD=n
+CONFIG_SPIRAM_SPEED_80M=y
+
+# Keep the NimBLE host's allocations in PSRAM, as on the S3-DevKitC-1.
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+
+# BOOT button, active low.
+CONFIG_HOMEHUB_BUTTON_GPIO=0
+CONFIG_HOMEHUB_BLE_NAME_SUFFIX="-Disp"
+CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789=y
+
+# Miss Hello character display: GIF expressions + CJK status bar from the
+# littlefs "assets" partition (main/miss_hello_assets/). The board's own
+# partition table gives dual-OTA 3 MB app slots and assets the rest of the
+# 16 MB flash; the table still lives at offset 0x10000 (sdkconfig.defaults).
+CONFIG_MISS_HELLO_DISPLAY=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_waveshare_s3_lcd_147b.csv"
+
+# Second channel: the owner's Cloudflare bridge (expression/message/LED
+# pushes, face_url GIF download, button events). The token itself goes in
+# the private sdkconfig fragment, never here.
+CONFIG_MISS_HELLO_BRIDGE=y
+
+# QMI8658 IMU interactions: knock/shake/flip reactions + bridge events.
+CONFIG_MISS_HELLO_IMU=y
+
+# Gestures + BOOT button also reported to Muse over the official
+# session (POST /chat/stream, coalesced), beside the bridge events.
+CONFIG_MISS_HELLO_EVENT_REPORT=y
+
+# Bedtime mode: 23:00-07:00 Taiwan time she sleeps dimmed; a double
+# knock wakes her briefly. Hours/TZ/dim are Kconfig-tunable.
+CONFIG_MISS_HELLO_SLEEP=y

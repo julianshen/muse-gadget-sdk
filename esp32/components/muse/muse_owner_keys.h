@@ -95,4 +95,5 @@
     "prod_data", "prod_bak",           /* partitions.csv, partitions_muse*.csv: product parameters */            \
     "spiffs",                          /* partitions_wg1200_dualboot.csv: WeatherXM's stock firmware */          \
     "lang_pack", "emote_gen",          /* partitions_opengnd_sku01.csv: OpenGND's assets */                      \
+    "assets",                           /* partitions_waveshare_s3_lcd_147b.csv: Miss Hello GIF/CJK assets */ \
     "epd_home"                         /* the Olighker e-paper's table: its vendor's, kept in place */

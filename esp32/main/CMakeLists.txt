@@ -204,6 +204,10 @@ if(IDF_TARGET STREQUAL "esp32p4")
     list(APPEND GADGET_REQUIRES esp_driver_jpeg)
 endif()
 
+if(CONFIG_MISS_HELLO_BRIDGE)
+    list(APPEND GADGET_REQUIRES led_strip)
+endif()
+
 if(CONFIG_HOMEHUB_LED_BACKEND_DEVKIT_GPIO27 OR CONFIG_HOMEHUB_LED_BACKEND_VOICE_RING OR CONFIG_HOMEHUB_LED_BACKEND_RESPEAKER_LITE OR CONFIG_HOMEHUB_LED_BACKEND_SATELLITE1)
     list(APPEND GADGET_REQUIRES led_strip)
 endif()
@@ -398,4 +402,33 @@ elseif(CONFIG_MUSE_PIXEL_AVATAR)
     target_sources(${COMPONENT_LIB} PRIVATE "avatar_files.c")
     idf_component_get_property(avatar_littlefs joltwallet__littlefs COMPONENT_LIB)
     target_link_libraries(${COMPONENT_LIB} PRIVATE ${avatar_littlefs})
+endif()
+
+# The Miss Hello display (Waveshare ESP32-S3-LCD-1.47B) reads its GIF
+# expressions and CJK font from the littlefs "assets" partition; build the
+# image from miss_hello_assets/ and flash it with the firmware.
+if(CONFIG_MISS_HELLO_DISPLAY)
+    target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_display.c")
+    target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_net.c")
+    if(CONFIG_MISS_HELLO_BRIDGE)
+        target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_bridge.c")
+    endif()
+    if(CONFIG_MISS_HELLO_IMU)
+        target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_imu.c")
+    endif()
+    if(CONFIG_MISS_HELLO_EVENT_REPORT)
+        target_sources(${COMPONENT_LIB} PRIVATE "miss_hello_event.c")
+    endif()
+    idf_component_get_property(mh_littlefs joltwallet__littlefs COMPONENT_LIB)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE ${mh_littlefs})
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/miss_hello_assets")
+        littlefs_create_partition_image(assets
+            "${CMAKE_CURRENT_SOURCE_DIR}/miss_hello_assets" FLASH_IN_PROJECT)
+    else()
+        # The GIF/font binaries may be absent (e.g. a text-only PR); the
+        # firmware still builds and shows the fallback screen, and the
+        # assets partition can be flashed separately once they exist.
+        message(WARNING "miss_hello_assets/ missing: building without the "
+                        "assets partition image")
+    endif()
 endif()

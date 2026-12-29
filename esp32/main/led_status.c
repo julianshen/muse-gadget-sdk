@@ -15,6 +15,9 @@
  */
 
 #include "led_status.h"
+#if CONFIG_MISS_HELLO_DISPLAY
+#include "miss_hello_display.h"
+#endif
 #include "link_pairing.h"
 #include "muse_bootguard.h"
 #include "muse_local_press.h"
@@ -46,11 +49,14 @@
 #include "pixel_font.h"
 #elif CONFIG_HOMEHUB_DISPLAY
 #include "driver/gpio.h"
+#if CONFIG_MISS_HELLO_DISPLAY
+#include "driver/ledc.h"
+#endif
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_ops.h"
 #include "happy_anim.h"
 #include "pixel_font.h"
-#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789
+#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789
 #include "driver/spi_master.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_st7789.h"
@@ -254,6 +260,26 @@ _Static_assert((OLED_LINES - 1) * OLED_LINE_H + PIXEL_FONT_HEIGHT <= OLED_HEIGHT
 #define LCD_PIN_DC       15
 #define LCD_PIN_RST      21
 #define LCD_PIN_BL       22
+#define LCD_PCLK_HZ      (40 * 1000 * 1000)
+#define LCD_H_RES        172
+#define LCD_V_RES        320
+#define LCD_X_GAP        34
+#define LCD_BAR_ROWS     10
+#define LCD_ANIM_SCALE   2
+#define LCD_DOT_MARGIN   4
+#define LCD_BUF_CAPS     MALLOC_CAP_DMA
+#elif CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789
+// Waveshare ESP32-S3-LCD-1.47B: 172x320 ST7789 panel on SPI, same panel as
+// the C6 board with S3 pinout. Pins from Waveshare's schematic; verified on
+// hardware (invert on, RGB565 big-endian, X gap 34).
+#define LCD_NAME         "Waveshare ESP32-S3 ST7789"
+#define LCD_HOST         SPI2_HOST
+#define LCD_PIN_SCLK     40
+#define LCD_PIN_MOSI     45
+#define LCD_PIN_CS       42
+#define LCD_PIN_DC       41
+#define LCD_PIN_RST      39
+#define LCD_PIN_BL       46
 #define LCD_PCLK_HZ      (40 * 1000 * 1000)
 #define LCD_H_RES        172
 #define LCD_V_RES        320
@@ -886,7 +912,7 @@ static bool s_dot_drawn = false;
 static bool s_image_mode = false;
 static const uint8_t s_dot_rows[LCD_DOT_CELLS] = {0x6, 0xf, 0xf, 0x6};
 
-#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 \
+#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 \
     || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7796
 static SemaphoreHandle_t s_draw_done = NULL;
 
@@ -1002,6 +1028,14 @@ static void lcd_clear_rows(int y0, int y1) {
 }
 
 static bool led_hw_set_color(rgb_t c) {
+#if CONFIG_MISS_HELLO_DISPLAY
+    // The character's expression shows the state; no status bars over her.
+    // Report a write only once the pairing-confirm screen has really been
+    // drawn (and no pushed image covers it), so the confirm cue never
+    // claims to be lit while nothing confirmable is on show.
+    (void)c;
+    return s_panel != NULL && !s_image_mode && mh_display_pairing_shown();
+#endif
     if (!s_panel) return false;
     if (s_dot_drawn) lcd_draw_dot(false);
     if (s_bars_drawn && memcmp(&c, &s_bar_color, sizeof(c)) == 0) return true;
@@ -1019,6 +1053,9 @@ static bool led_hw_set_color(rgb_t c) {
 
 // Connected: blank the bars and show the green dot instead.
 static void led_hw_set_connected(void) {
+#if CONFIG_MISS_HELLO_DISPLAY
+    return;  // the happy/idle expressions show the connection instead
+#endif
     if (!s_panel || s_dot_drawn) return;
     led_hw_set_color(COLOR_OFF);
     lcd_draw_dot(true);
@@ -1029,6 +1066,12 @@ static void led_hw_set_connected(void) {
 // ASCII show as '?'. Skipped while an image is shown. Uses s_bar_buf: LED
 // task only.
 static void led_hw_set_title(const char *text) {
+#if CONFIG_MISS_HELLO_DISPLAY
+    // The status bar renders it in the CJK font (no more '?' for 哈囉);
+    // the animation task redraws it on its next tick.
+    mh_display_set_message(text);
+    return;
+#endif
     if (!s_panel) return;
     const int adv = PIXEL_FONT_WIDTH + 1;
     int n = (int)strlen(text);
@@ -1067,6 +1110,7 @@ static void led_hw_set_title(const char *text) {
     }
 }
 
+#if !CONFIG_MISS_HELLO_DISPLAY
 // Skipped while an image is shown. s_anim_buf is shared with image drawing, so
 // each stripe is filled and sent under s_lcd_lock.
 static void lcd_draw_anim_frame(const uint8_t *cells) {
@@ -1096,7 +1140,60 @@ static void lcd_draw_anim_frame(const uint8_t *cells) {
         xSemaphoreGive(s_lcd_lock);
     }
 }
+#endif  // !CONFIG_MISS_HELLO_DISPLAY
 
+#if CONFIG_MISS_HELLO_DISPLAY
+// mh_display_tick's draw callback: copy each chunk into DMA memory
+// (s_anim_buf, as image drawing does) and send it under s_lcd_lock.
+// Skipped while an image is on show, so the GIF pauses behind it.
+static bool mh_draw_rect(int x, int y, int w, int h, const uint16_t *buf, void *ctx) {
+    (void)ctx;
+    if (!s_panel || w <= 0 || h <= 0) return false;
+    int rows_per = LCD_ANIM_BUF_PIXELS / w;
+    if (rows_per < 1) return false;
+    xSemaphoreTake(s_lcd_lock, portMAX_DELAY);
+    bool ok = !s_image_mode;
+    for (int done = 0; ok && done < h; done += rows_per) {
+        int rows = h - done < rows_per ? h - done : rows_per;
+        memcpy(s_anim_buf, buf + (size_t)done * w, (size_t)w * rows * sizeof(uint16_t));
+        ok = lcd_draw(x, y + done, x + w, y + done + rows, s_anim_buf);
+    }
+    xSemaphoreGive(s_lcd_lock);
+    return ok;
+}
+
+// Backlight PWM (bedtime dimming): full duty normally, dimmed while
+// mh_display_dimmed(). Set up in led_hw_init; -1 duty = not yet applied.
+static int s_bl_duty = -1;
+static void mh_backlight_apply(void) {
+#if CONFIG_MISS_HELLO_SLEEP
+    int percent = mh_display_dimmed() ? CONFIG_MISS_HELLO_SLEEP_DIM_PERCENT
+                                      : 100;
+#else
+    int percent = 100;
+#endif
+    int duty = percent * 1023 / 100;
+    if (duty == s_bl_duty) return;
+    s_bl_duty = duty;
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, (uint32_t)duty);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
+static void anim_task(void *arg) {
+    (void)arg;
+    for (;;) {
+        mh_backlight_apply();
+        if (s_image_mode) {  // an image covers the screen: pause the GIF
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        int delay_ms = mh_display_tick(mh_draw_rect, NULL);
+        if (delay_ms < 10) delay_ms = 10;
+        if (delay_ms > 1000) delay_ms = 1000;
+        vTaskDelay(pdMS_TO_TICKS(delay_ms));
+    }
+}
+#else
 static void anim_task(void *arg) {
     TickType_t wake = xTaskGetTickCount();
     for (int frame = 0;; frame = (frame + 1) % HAPPY_ANIM_FRAMES) {
@@ -1104,8 +1201,9 @@ static void anim_task(void *arg) {
         xTaskDelayUntil(&wake, pdMS_TO_TICKS(HAPPY_ANIM_FRAME_MS));
     }
 }
+#endif
 
-#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341
+#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341
 static esp_err_t lcd_panel_init(void) {
     s_draw_done = xSemaphoreCreateBinary();
     if (!s_draw_done) return ESP_ERR_NO_MEM;
@@ -1499,15 +1597,43 @@ static bool led_hw_init(void) {
         return false;
     }
 
+#if CONFIG_MISS_HELLO_DISPLAY
+    // Backlight on LEDC PWM so bedtime mode can dim it (full duty until
+    // the animation task first applies mh_backlight_apply()).
+    ledc_timer_config_t bl_timer = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_10_BIT,
+        .timer_num = LEDC_TIMER_0,
+        .freq_hz = 5000,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ledc_timer_config(&bl_timer);
+    ledc_channel_config_t bl_chan = {
+        .gpio_num = LCD_PIN_BL,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_0,
+        .timer_sel = LEDC_TIMER_0,
+        .duty = 1023,
+        .hpoint = 0,
+    };
+    ledc_channel_config(&bl_chan);
+#else
     gpio_config_t bl_cfg = {
         .pin_bit_mask = 1ULL << LCD_PIN_BL,
         .mode = GPIO_MODE_OUTPUT,
     };
     gpio_config(&bl_cfg);
     gpio_set_level(LCD_PIN_BL, 1);
+#endif
 
     // Lower priority than the LED task so status changes are never delayed.
-    xTaskCreate(anim_task, "lcd_anim", 2560, NULL, 1, NULL);
+#if CONFIG_MISS_HELLO_DISPLAY
+    // GIF decode + littlefs/stdio reads need more than the pixel avatar.
+    const uint32_t anim_stack = 6144;
+#else
+    const uint32_t anim_stack = 2560;
+#endif
+    xTaskCreate(anim_task, "lcd_anim", anim_stack, NULL, 1, NULL);
 
     ESP_LOGI(TAG, "LED status ready: " LCD_NAME " %dx%d display (BL=%d)",
              LCD_H_RES, LCD_V_RES, LCD_PIN_BL);
@@ -1938,6 +2064,9 @@ void led_status_set_state(led_state_t state) {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_state = state;
     xSemaphoreGive(s_mutex);
+#if CONFIG_MISS_HELLO_DISPLAY
+    mh_display_set_state(state);
+#endif
 }
 
 void led_status_set_bench(bool on) {
@@ -1962,6 +2091,9 @@ void led_status_set_voice(led_voice_t voice) {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_voice = voice;
     xSemaphoreGive(s_mutex);
+#if CONFIG_MISS_HELLO_DISPLAY
+    mh_display_set_voice(voice);
+#endif
     if (s_task) xTaskNotifyGive(s_task);
 }
 
@@ -2047,7 +2179,7 @@ static bool lcd_draw_image_rect(int x, int y, int w, int h, const void *pixels) 
         s_image_mode = true;
         lcd_clear_rows(0, LCD_V_RES);
     }
-#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 \
+#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 \
     || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7796
     // Already in the panel's format; copied only to reach DMA memory.
     memcpy(s_anim_buf, pixels, (size_t)w * h * sizeof(uint16_t));
@@ -2092,6 +2224,9 @@ void led_status_show_animation(void) {
     }
     xSemaphoreGive(s_lcd_lock);
     if (!was_image) return;
+#if CONFIG_MISS_HELLO_DISPLAY
+    mh_display_invalidate();  // repaint the character and status bar
+#endif
     // The animation resumes by itself; the title needs a redraw.
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_title_dirty = true;

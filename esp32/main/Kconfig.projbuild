@@ -816,6 +816,10 @@ menu "ESP32 Device SDK"
         config HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789
             bool "Waveshare ESP32-C6-LCD-1.47 inch ST7789 display (status bars)"
             depends on IDF_TARGET_ESP32C6
+
+        config HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789
+            bool "Waveshare ESP32-S3-LCD-1.47B ST7789 display (status bars)"
+            depends on IDF_TARGET_ESP32S3 && SPIRAM
         config HOMEHUB_LED_BACKEND_CYD_ILI9341
             bool "ESP32-2432S028 Cheap Yellow Display ILI9341 (status bars)"
             depends on IDF_TARGET_ESP32
@@ -928,6 +932,7 @@ menu "ESP32 Device SDK"
         bool
         default y if HOMEHUB_LED_BACKEND_IDEASPARK_ST7789
         default y if HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789
+        default y if HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789
         default y if HOMEHUB_LED_BACKEND_CYD_ILI9341
         default y if HOMEHUB_LED_BACKEND_SENSECAP_ST7701
         default y if HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7796
@@ -942,6 +947,136 @@ menu "ESP32 Device SDK"
             Set for backends with a display: the status bars, animation and
             agent name (a still status screen on e-paper), and the display.*
             commands.
+
+    config MISS_HELLO_DISPLAY
+        bool "Miss Hello character display (Waveshare ESP32-S3-LCD-1.47B)"
+        depends on HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7789
+        help
+            Replace the pixel avatar, status bars and ASCII title with the
+            Miss Hello character: an animated GIF expression for each
+            connection/voice state in the top 214 rows, and the agent's
+            name in a 16 px CJK font on a deep-blue status bar below. The
+            agent can also pick the expression (and a status-bar message)
+            itself with the miss_hello.set_face command, show the
+            weather as an ambient expression (condition, temperature and
+            a line, auto-clearing) with miss_hello.set_weather, show
+            Spotify now-playing (cover art + title/artist, auto-clearing
+            without refreshes) with miss_hello.set_spotify, and replace
+            the GIF expressions or font over the network with
+            miss_hello.update_asset (validated before replacing, so the
+            weekly outfit needs no USB reflash). The GIFs and font are
+            read from the littlefs "assets" partition
+            (main/miss_hello_assets/), so this needs
+            partitions_waveshare_s3_lcd_147b.csv; without the assets the
+            screen degrades to plain blue and the gadget still works.
+
+    config MISS_HELLO_SLEEP
+        bool "Miss Hello bedtime mode (night sleep face, dimmed)"
+        depends on MISS_HELLO_DISPLAY
+        default y
+        help
+            Between the start and end hours (local time,
+            MISS_HELLO_SLEEP_TZ) she sleeps: the sleep expression,
+            backlight dimmed to MISS_HELLO_SLEEP_DIM_PERCENT and the
+            RGB LED held off. A double knock wakes her briefly
+            (startled, "you woke me") and she drifts back to sleep.
+            An agent pick / Spotify / urgent state still shows
+            through (undimmed) and sleep resumes after. The agent can
+            force it with miss_hello.set_sleep (on/off/auto). Needs
+            the wall clock (SNTP via device-key auth); until the
+            clock is sane the schedule stays off.
+
+    if MISS_HELLO_SLEEP
+
+    config MISS_HELLO_SLEEP_START_HOUR
+        int "Bedtime start hour (local, 0-23)"
+        range 0 23
+        default 23
+
+    config MISS_HELLO_SLEEP_END_HOUR
+        int "Bedtime end hour (local, 0-23)"
+        range 0 23
+        default 7
+
+    config MISS_HELLO_SLEEP_TZ
+        string "Bedtime time zone (POSIX TZ)"
+        default "CST-8"
+        help
+            The local time the bedtime window is in, as a POSIX TZ
+            string: "CST-8" is Taiwan (UTC+8, no DST).
+
+    config MISS_HELLO_SLEEP_DIM_PERCENT
+        int "Backlight percent while asleep"
+        range 1 100
+        default 15
+
+    config MISS_HELLO_SLEEP_WAKE_S
+        int "Seconds a double knock wakes her for"
+        range 1 60
+        default 6
+
+    endif
+
+    config MISS_HELLO_BRIDGE
+        bool "Miss Hello Cloudflare bridge (second channel)"
+        depends on MISS_HELLO_DISPLAY
+        help
+            Keep a WebSocket to the owner's Cloudflare bridge beside the
+            official gadget session: state pushes pick the expression,
+            status-bar message and RGB LED colour, a face_url in the
+            state downloads a GIF to play from PSRAM, and button presses
+            are reported back as events. Off (or no token) leaves the
+            gadget purely on the official channel.
+
+    config MISS_HELLO_BRIDGE_URL
+        string "Miss Hello bridge WebSocket URL"
+        depends on MISS_HELLO_BRIDGE
+        default "wss://miss-hello-bridge.julianshen.workers.dev/ws"
+
+    config MISS_HELLO_BRIDGE_TOKEN
+        string "Miss Hello bridge Bearer token"
+        depends on MISS_HELLO_BRIDGE
+        default ""
+        help
+            The bridge's STATE_TOKEN. Keep it out of the repo: put
+            CONFIG_MISS_HELLO_BRIDGE_TOKEN="..." in the same private
+            fragment as the SDK token
+            (~/.config/muse-gadgets/sdkconfig.sdk_token, mode 600).
+            Empty disables the bridge at runtime.
+
+    config MISS_HELLO_IMU
+        bool "Miss Hello IMU interactions (QMI8658 knock/shake/flip)"
+        depends on MISS_HELLO_DISPLAY
+        help
+            The S3-LCD-1.47B's QMI8658 accelerometer (I2C SDA48/SCL47)
+            drives knock/shake/flip reactions on the character display:
+            single knock winks, double knock is happy, shake is
+            surprised, face down sleeps with the RGB LED off, flipping
+            back waves. Gestures are also reported to the Cloudflare
+            bridge as events when MISS_HELLO_BRIDGE is on, and to Muse
+            itself when MISS_HELLO_EVENT_REPORT is on.
+
+    config MISS_HELLO_EVENT_REPORT
+        bool "Miss Hello device events to Muse (official channel)"
+        depends on MISS_HELLO_DISPLAY && HOMEHUB_DAEMON_REQUESTS
+        help
+            Report IMU gestures (tap, double_tap, shake, flip_down,
+            flip_up) and BOOT button presses to Muse over the official
+            gadget session, beside the bridge's /events. The SDK has no
+            telemetry endpoint, so this uses the gadget-to-agent path
+            it does have: POST /chat/stream on the Noise session, as
+            the daily-wake refresh button does. That opens an agent
+            turn, so events are coalesced (2.5 s debounce, at most one
+            message per 30 s, stale bursts dropped) and worded as a
+            device event so Muse can react in context, e.g. answer a
+            double knock with miss_hello.set_face.
+
+    # Always defined, so main/idf_component.yml can key the littlefs
+    # dependency on it (an invisible bool is absent from sdkconfig).
+    config MISS_HELLO_DEPS
+        string
+        default "y" if MISS_HELLO_DISPLAY
+        default "n"
 
     config HOMEHUB_VOICE
         bool "Push-to-talk voice chat"

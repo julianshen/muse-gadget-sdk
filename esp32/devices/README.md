@@ -36,6 +36,31 @@ session to Muse. The rest depends on the hardware.
 | **ideaspark ESP32 with 1.9" display** | ESP32 | 1.9" 170×320 LCD | 16 MB / none | — | [Amazon](https://www.amazon.com/s?k=ideaspark+ESP32+1.9+inch+ST7789) |
 | **[OLIGHKER-ESP32-AIO-01-EPD420-4C-MUSE](olighker-esp32-aio-01-epd420-4c-muse.md)** | ESP32 | 4.2″ 400×300 four-color e-paper | 4 MB / none | [Panel wiki](https://olighker.com/wiki/4.2_inch_E-Paper_4c_Display) | — |
 | **Waveshare ESP32-C6-LCD-1.47** | ESP32-C6 | 1.47" 172×320 LCD (ST7789) | 4 MB / none | [Waveshare wiki](https://www.waveshare.com/wiki/ESP32-C6-LCD-1.47) | [Waveshare](https://www.waveshare.com/esp32-c6-lcd-1.47.htm) |
+| **Waveshare ESP32-S3-LCD-1.47B** | ESP32-S3 | 1.47" 172×320 LCD (ST7789) | 16 MB / 8 MB | [Waveshare wiki](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.47B) | [Waveshare](https://www.waveshare.com/esp32-s3-lcd-1.47b.htm) |
+
+The Waveshare ESP32-S3-LCD-1.47B overlay enables the Miss Hello character
+display (`CONFIG_MISS_HELLO_DISPLAY`): GIF expressions per connection/voice
+state plus a CJK status bar, read from the littlefs `assets` partition
+(`main/miss_hello_assets/`, `partitions_waveshare_s3_lcd_147b.csv`) instead
+of the pixel avatar and status bars. The agent can pick the expression
+itself with the `miss_hello.set_face` command (`face`, optional `message`
+and `duration_s`; `face=auto` hands the choice back to the state), show
+Spotify now-playing with `miss_hello.set_spotify` (`title`, `artist`,
+`cover_url`, `playing`, `ttl_s`; the agent polls Spotify only while it
+started the playback, pushes track changes, refreshes at least every
+60 s, and the mode clears itself when refreshes stop), and replace the
+expression GIFs or font over the network with `miss_hello.update_asset`
+(`{name, url, sha256?}` or a batch `{assets: [...]}`, up to 16; each file
+is downloaded and validated before it overwrites the old one in place, so
+a failure keeps the old asset and the weekly outfit needs no USB
+reflash). It
+also enables a second, owner-run channel (`CONFIG_MISS_HELLO_BRIDGE`): a
+WebSocket to the owner's Cloudflare bridge whose state pushes pick the
+expression/message/RGB LED, download a `face_url` GIF to play from PSRAM,
+and receive button events. The bridge token is not in the repo: add
+`CONFIG_MISS_HELLO_BRIDGE_TOKEN="..."` to the private fragment beside the
+SDK token (`~/.config/muse-gadgets/sdkconfig.sdk_token`); without it the
+bridge stays off.
 | **ESP32-2432S028 Cheap Yellow Display** (experimental) | ESP32 | 2.8" 240×320 LCD | 4 MB / none | — | [AliExpress](https://www.aliexpress.com/wholesale?SearchText=ESP32-2432S028) |
 | **ESP32-C3 with 0.42" OLED** | ESP32-C3 | 0.42" 72×40 OLED (SSD1306), text only | 4 MB / none | — | — |
 | **M5Stack CoreMatrix** | ESP32-C61 | 16×16 white TM1680 LED matrix | 16 MB / 8 MB | [M5 docs](https://docs.m5stack.com/en/core/CoreMatrix), [setup](m5stack-corematrix.md) | — |
@@ -1169,6 +1194,7 @@ board's overlays, in order:
 | ESP32-S3 N16R8 + INMP441 | `esp32s3` | [`devices/sdkconfig.esp32-s3-n16r8-inmp441`](sdkconfig.esp32-s3-n16r8-inmp441) | `tools/board.sh esp32-s3-n16r8-inmp441 build` |
 | ideaspark ESP32 | `esp32` | [`devices/sdkconfig.ideaspark`](sdkconfig.ideaspark) | `tools/board.sh ideaspark build` |
 | Waveshare C6 LCD 1.47 | `esp32c6` | [`devices/sdkconfig.waveshare-c6-lcd-147`](sdkconfig.waveshare-c6-lcd-147) | `tools/board.sh waveshare-c6-lcd-147 build` |
+| Waveshare S3 LCD 1.47B | `esp32s3` | [`devices/sdkconfig.waveshare-s3-lcd-147b`](sdkconfig.waveshare-s3-lcd-147b) | `tools/board.sh waveshare-s3-lcd-147b build` |
 | [OLIGHKER-ESP32-AIO-01-EPD420-4C-MUSE](olighker-esp32-aio-01-epd420-4c-muse.md) | `esp32` | [`devices/sdkconfig.olighker-esp32-aio-01-epd420-4c-muse`](sdkconfig.olighker-esp32-aio-01-epd420-4c-muse) | `tools/board.sh olighker-esp32-aio-01-epd420-4c-muse build` |
 | ESP32-2432S028 CYD | `esp32` | [`devices/sdkconfig.esp32-2432s028`](sdkconfig.esp32-2432s028) | `tools/board.sh esp32-2432s028 build` |
 | ESP32-C3 with 0.42" OLED | `esp32c3` | [`devices/sdkconfig.c3-oled-042`](sdkconfig.c3-oled-042) | `tools/board.sh c3-oled-042 build` |

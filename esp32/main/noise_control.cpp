@@ -2078,10 +2078,31 @@ extern "C" const char muse_device_guide_md[];
     return param;
 }
 
-#if CONFIG_MUSE_BOARD_WXM_WG1200 || CONFIG_MUSE_STACKCHAN_COMMANDS
+#if CONFIG_MUSE_BOARD_WXM_WG1200 || CONFIG_MUSE_STACKCHAN_COMMANDS || \
+    CONFIG_MISS_HELLO_DISPLAY
 static cJSON *int_param(const char *description) {
     cJSON *param = cJSON_CreateObject();
     cJSON_AddStringToObject(param, "type", "integer");
+    if (description) {
+        cJSON_AddStringToObject(param, "description", description);
+    }
+    return param;
+}
+#endif
+
+#if CONFIG_MISS_HELLO_DISPLAY
+static cJSON *number_param(const char *description) {
+    cJSON *param = cJSON_CreateObject();
+    cJSON_AddStringToObject(param, "type", "number");
+    if (description) {
+        cJSON_AddStringToObject(param, "description", description);
+    }
+    return param;
+}
+
+static cJSON *bool_param(const char *description) {
+    cJSON *param = cJSON_CreateObject();
+    cJSON_AddStringToObject(param, "type", "boolean");
     if (description) {
         cJSON_AddStringToObject(param, "description", description);
     }
@@ -2555,6 +2576,132 @@ static char *build_register_json(void) {
         add_command(commands, "wg1200.notify",
                     "Show a notification card on the 480x480 screen and optional beep.",
                     notify_required, notify_optional);
+    }
+#endif
+
+#if CONFIG_MISS_HELLO_DISPLAY
+    {
+        // The Miss Hello character display (miss_hello_display.h): the
+        // agent picks her expression instead of the connection state.
+        // Terse: link.register has 8 KB in all.
+        cJSON *face_required = cJSON_CreateObject();
+        cJSON_AddItemToObject(face_required, "face",
+                              string_param("wink, sleep, happy, wave, think, "
+                                           "work, shy, surprise, worried, "
+                                           "proud, kiss, coffee, rain, music, "
+                                           "or auto (back to state-driven)."));
+        cJSON *face_optional = cJSON_CreateObject();
+        cJSON_AddItemToObject(face_optional, "message",
+                              string_param("Status-bar text (CJK ok)."));
+        cJSON_AddItemToObject(face_optional, "duration_s",
+                              int_param("Seconds, then auto; 0 holds."));
+        add_command(commands, "miss_hello.set_face",
+                    "Set Miss Hello's expression on this screen (animated "
+                    "character + status bar), e.g. shy with a message to "
+                    "greet or notify. Replaces the state expression until "
+                    "expiry or face=auto; errors still show through.",
+                    face_required, face_optional);
+    }
+    {
+        // Weather face: ambient context the agent pushes in the morning
+        // or when the weather changes; no polling on the device.
+        cJSON *weather_required = cJSON_CreateObject();
+        cJSON_AddItemToObject(weather_required, "condition",
+                              string_param("clear, sunny, cloudy, overcast, "
+                                           "partly_cloudy, rain, drizzle, "
+                                           "thunderstorm, storm, snow, fog, "
+                                           "windy, hot, cold, or auto to "
+                                           "clear."));
+        cJSON *weather_optional = cJSON_CreateObject();
+        cJSON_AddItemToObject(weather_optional, "temp_c",
+                              number_param("Temperature in Celsius."));
+        cJSON_AddItemToObject(weather_optional, "message",
+                              string_param("Short line (CJK ok); "
+                                           "default when omitted."));
+        cJSON_AddItemToObject(weather_optional, "ttl_s",
+                              int_param("Seconds shown, then auto "
+                                        "(default 7200)."));
+        add_command(commands, "miss_hello.set_weather",
+                    "Show weather on Miss Hello's screen: matching "
+                    "expression (rain umbrella, clear happy, cold coffee, "
+                    "hot surprised) plus condition, temperature and line "
+                    "in the status bar. Push in the morning or on change; "
+                    "ambient, so set_face/Spotify cover it and it resumes "
+                    "after. condition=auto clears.",
+                    weather_required, weather_optional);
+    }
+    {
+        // Spotify now-playing: the agent polls Spotify itself (only
+        // while it started the playback) and pushes track changes here.
+        cJSON *spotify_optional = cJSON_CreateObject();
+        cJSON_AddItemToObject(spotify_optional, "title",
+                              string_param("Track title (CJK ok). Empty "
+                                           "with playing=false clears."));
+        cJSON_AddItemToObject(spotify_optional, "artist",
+                              string_param("Artist (CJK ok)."));
+        cJSON_AddItemToObject(spotify_optional, "cover_url",
+                              string_param("https JPEG album cover; omit "
+                                           "on refreshes of the same track."));
+        cJSON_AddItemToObject(spotify_optional, "playing",
+                              bool_param("False shows the track paused."));
+        cJSON_AddItemToObject(spotify_optional, "ttl_s",
+                              int_param("Seconds until it auto-clears "
+                                        "without a refresh (default 120)."));
+        add_command(commands, "miss_hello.set_spotify",
+                    "Show Spotify now-playing on Miss Hello's screen: "
+                    "album cover (or her music expression) plus title and "
+                    "artist. Call on track change and refresh at least "
+                    "every 60 s while playing; when playback stops, call "
+                    "playing=false with no title, or just stop refreshing "
+                    "and it clears itself.",
+                    nullptr, spotify_optional);
+        cJSON_AddNumberToObject(
+            cJSON_GetObjectItem(commands, "miss_hello.set_spotify"),
+            "timeout_ms", 30000);
+    }
+    {
+        // Bedtime mode: force sleep / awake, or back to the schedule.
+        cJSON *sleep_required = cJSON_CreateObject();
+        cJSON_AddItemToObject(sleep_required, "mode",
+                              string_param("on (sleep now), off (stay "
+                                           "awake), or auto (nightly "
+                                           "schedule)."));
+        add_command(commands, "miss_hello.set_sleep",
+                    "Miss Hello's bedtime mode: at night she sleeps "
+                    "(sleep expression, screen dimmed, LED off) and a "
+                    "double knock wakes her briefly. mode=on forces "
+                    "sleep, off forces awake, auto follows the "
+                    "schedule. set_face/Spotify still show through.",
+                    sleep_required, nullptr);
+    }
+    {
+        // Asset OTA: replace expression GIFs / the font over the
+        // network (the weekly outfit) instead of a USB reflash.
+        cJSON *asset_optional = cJSON_CreateObject();
+        cJSON_AddItemToObject(asset_optional, "name",
+                              string_param("Expression name (as set_face) "
+                                           "or font16."));
+        cJSON_AddItemToObject(asset_optional, "url",
+                              string_param("https URL of the 172x320 GIF "
+                                           "(or VLW font)."));
+        cJSON_AddItemToObject(asset_optional, "sha256",
+                              string_param("Expected hex digest, optional."));
+        cJSON *assets_param = cJSON_CreateObject();
+        cJSON_AddStringToObject(assets_param, "type", "array");
+        cJSON_AddStringToObject(assets_param, "description",
+                                "Batch form: [{name, url, sha256?}, ...], "
+                                "up to 16 (a whole outfit at once).");
+        cJSON_AddItemToObject(asset_optional, "assets", assets_param);
+        add_command(commands, "miss_hello.update_asset",
+                    "Replace Miss Hello's expression GIFs or CJK font in "
+                    "the assets partition over the network, no USB "
+                    "reflash. Each file is downloaded and validated "
+                    "before it replaces the old one, so a failure keeps "
+                    "the old asset. Takes effect at once.",
+                    nullptr, asset_optional);
+        cJSON_AddNumberToObject(
+            cJSON_GetObjectItem(commands, "miss_hello.update_asset"),
+            "timeout_ms", 180000);
     }
 #endif
 
