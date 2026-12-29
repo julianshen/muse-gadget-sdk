@@ -40,6 +40,17 @@ void mh_display_set_voice(led_voice_t voice);
 // The status-bar message (the agent's name / title), UTF-8; NULL or ""
 // shows the default name. Redrawn on the next tick. Any task.
 void mh_display_set_message(const char *message);
+// The agent picks the expression (the miss_hello.set_face command): `name`
+// is one of wink, sleep, happy, wave, think, work, shy, surprise, worried,
+// proud, kiss, coffee, rain, music, or "auto" to hand the choice back to
+// the connection/voice state. The pick wins over the state and the idle
+// rotation, but not over a non-idle voice state or an error/disconnected/
+// pairing state, which still show through. `message`, when non-NULL, is
+// shown in the status bar for as long as the pick lasts ("" shows the
+// default name); NULL leaves the agent-name message. `duration_s` > 0
+// returns to automatic after that many seconds; 0 holds until the next
+// pick or "auto". False when the name is not an expression. Any task.
+bool mh_display_set_face(const char *name, const char *message, int duration_s);
 // Repaint everything on the next tick (after an image covered the screen).
 void mh_display_invalidate(void);
 

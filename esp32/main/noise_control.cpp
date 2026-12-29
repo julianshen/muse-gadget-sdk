@@ -2078,7 +2078,8 @@ extern "C" const char muse_device_guide_md[];
     return param;
 }
 
-#if CONFIG_MUSE_BOARD_WXM_WG1200 || CONFIG_MUSE_STACKCHAN_COMMANDS
+#if CONFIG_MUSE_BOARD_WXM_WG1200 || CONFIG_MUSE_STACKCHAN_COMMANDS || \
+    CONFIG_MISS_HELLO_DISPLAY
 static cJSON *int_param(const char *description) {
     cJSON *param = cJSON_CreateObject();
     cJSON_AddStringToObject(param, "type", "integer");
@@ -2555,6 +2556,31 @@ static char *build_register_json(void) {
         add_command(commands, "wg1200.notify",
                     "Show a notification card on the 480x480 screen and optional beep.",
                     notify_required, notify_optional);
+    }
+#endif
+
+#if CONFIG_MISS_HELLO_DISPLAY
+    {
+        // The Miss Hello character display (miss_hello_display.h): the
+        // agent picks her expression instead of the connection state.
+        // Terse: link.register has 8 KB in all.
+        cJSON *face_required = cJSON_CreateObject();
+        cJSON_AddItemToObject(face_required, "face",
+                              string_param("wink, sleep, happy, wave, think, "
+                                           "work, shy, surprise, worried, "
+                                           "proud, kiss, coffee, rain, music, "
+                                           "or auto (back to state-driven)."));
+        cJSON *face_optional = cJSON_CreateObject();
+        cJSON_AddItemToObject(face_optional, "message",
+                              string_param("Status-bar text (CJK ok)."));
+        cJSON_AddItemToObject(face_optional, "duration_s",
+                              int_param("Seconds, then auto; 0 holds."));
+        add_command(commands, "miss_hello.set_face",
+                    "Set Miss Hello's expression on this screen (animated "
+                    "character + status bar), e.g. shy with a message to "
+                    "greet or notify. Replaces the state expression until "
+                    "expiry or face=auto; errors still show through.",
+                    face_required, face_optional);
     }
 #endif
 

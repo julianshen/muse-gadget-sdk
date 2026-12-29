@@ -86,6 +86,9 @@
 #include "image_fetch.h"
 #include "noise_tunnel.h"
 #include "led_status.h"
+#if CONFIG_MISS_HELLO_DISPLAY
+#include "miss_hello_display.h"
+#endif
 #include "session_image.h"
 #include "daily_wake.h"
 #include "sound_play.h"
@@ -5270,6 +5273,42 @@ static cJSON *on_ws_command(
 #if CONFIG_MUSE_SESSION_IMAGE
     if (strcmp(command, "display.show_image") == 0) {
         return session_image_command(params, request_id, session_generation);
+    }
+#endif
+#if CONFIG_MISS_HELLO_DISPLAY
+    if (strcmp(command, "miss_hello.set_face") == 0) {
+        cJSON *face = cJSON_GetObjectItem(params, "face");
+        cJSON *message = cJSON_GetObjectItem(params, "message");
+        cJSON *duration = cJSON_GetObjectItem(params, "duration_s");
+        if (!cJSON_IsString(face) || !face->valuestring || !face->valuestring[0]) {
+            return command_error("missing_param", "face is required");
+        }
+        if (message && !cJSON_IsString(message)) {
+            return command_error("invalid_params", "message must be a string");
+        }
+        int duration_s = 0;
+        if (duration) {
+            if (!cJSON_IsNumber(duration) || duration->valuedouble != duration->valueint ||
+                duration->valueint < 0 || duration->valueint > 86400) {
+                return command_error("invalid_params",
+                                     "duration_s must be an integer 0 to 86400");
+            }
+            duration_s = duration->valueint;
+        }
+        if (!mh_display_set_face(face->valuestring,
+                                 message ? message->valuestring : NULL,
+                                 duration_s)) {
+            return command_error("invalid_params",
+                                 "face must be one of wink, sleep, happy, wave, "
+                                 "think, work, shy, surprise, worried, proud, "
+                                 "kiss, coffee, rain, music, auto");
+        }
+        led_status_show_animation();  // a shown image must not cover her
+        cJSON *result = cJSON_CreateObject();
+        cJSON_AddBoolToObject(result, "ok", true);
+        cJSON_AddStringToObject(result, "face", face->valuestring);
+        cJSON_AddNumberToObject(result, "duration_s", duration_s);
+        return result;
     }
 #endif
 #if CONFIG_MUSE_AVATAR_FACE

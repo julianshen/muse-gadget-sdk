@@ -149,6 +149,44 @@ static face_t face_for_voice(led_voice_t voice) {
 
 static const face_t IDLE_FACES[] = {FACE_WINK, FACE_COFFEE, FACE_MUSIC, FACE_RAIN, FACE_KISS};
 
+// The names miss_hello.set_face takes, in face_t order.
+static const char *const FACE_NAMES[FACE_COUNT] = {
+    [FACE_WINK]     = "wink",
+    [FACE_SLEEP]    = "sleep",
+    [FACE_HAPPY]    = "happy",
+    [FACE_WAVE]     = "wave",
+    [FACE_THINK]    = "think",
+    [FACE_WORK]     = "work",
+    [FACE_SHY]      = "shy",
+    [FACE_SURPRISE] = "surprise",
+    [FACE_WORRIED]  = "worried",
+    [FACE_PROUD]    = "proud",
+    [FACE_KISS]     = "kiss",
+    [FACE_COFFEE]   = "coffee",
+    [FACE_RAIN]     = "rain",
+    [FACE_MUSIC]    = "music",
+};
+
+// States an agent-picked expression must not hide: something is wrong or
+// needs the user, so the state's own face shows through the pick.
+static bool state_is_urgent(led_state_t state) {
+    switch (state) {
+        case LED_STATE_PAIRING_CONFIRM_REQUIRED:
+        case LED_STATE_WS_DISCONNECTED:
+        case LED_STATE_UNPAIRED:
+        case LED_STATE_ERROR:
+        case LED_STATE_DEVICE_RELINK_NEEDED:
+        case LED_STATE_DEVICE_WAITING_UNLOCK:
+        case LED_STATE_DEVICE_REJECTED:
+        case LED_STATE_DEVICE_AUTH_UNAVAILABLE:
+        case LED_STATE_VM_PROOF_MISMATCH:
+        case LED_STATE_ATTESTATION_FAILED:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // --- Shared state (setters from any task, tick from the animation task) ---
 
 static SemaphoreHandle_t s_mutex = NULL;
@@ -172,6 +210,11 @@ static led_voice_t s_voice = LED_VOICE_IDLE;
 static char s_message[MH_MESSAGE_MAX] = "";
 static bool s_message_dirty = true;
 static bool s_invalidate = true;
+// The agent's pick (miss_hello.set_face): FACE_NONE is automatic.
+static face_t s_pick = FACE_NONE;
+static int64_t s_pick_until_ms = 0;  // 0: holds until the next pick
+static char s_pick_message[MH_MESSAGE_MAX] = "";
+static bool s_pick_has_message = false;
 
 void mh_display_set_state(led_state_t state) {
     mh_lock();
@@ -190,6 +233,35 @@ void mh_display_set_message(const char *message) {
     snprintf(s_message, sizeof(s_message), "%s", message ? message : "");
     s_message_dirty = true;
     mh_unlock();
+}
+
+bool mh_display_set_face(const char *name, const char *message, int duration_s) {
+    if (!name) return false;
+    face_t pick = FACE_NONE;
+    if (strcmp(name, "auto") != 0) {
+        bool found = false;
+        for (int i = 0; i < FACE_COUNT; i++) {
+            if (strcmp(name, FACE_NAMES[i]) == 0) {
+                pick = (face_t)i;
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    mh_lock();
+    s_pick = pick;
+    s_pick_until_ms = (pick != FACE_NONE && duration_s > 0)
+                          ? esp_timer_get_time() / 1000 + (int64_t)duration_s * 1000
+                          : 0;
+    s_pick_has_message = pick != FACE_NONE && message != NULL;
+    if (s_pick_has_message) {
+        snprintf(s_pick_message, sizeof(s_pick_message), "%s", message);
+    }
+    s_message_dirty = true;  // the pick's message, or back to the name
+    mh_unlock();
+    ESP_LOGI(TAG, "set_face: %s, duration_s=%d", name, duration_s);
+    return true;
 }
 
 void mh_display_invalidate(void) {
@@ -899,24 +971,35 @@ static bool s_fallback_drawn = false;
 int mh_display_tick(mh_draw_cb_t draw, void *ctx) {
     if (!draw) return 100;
 
+    int64_t now_ms = esp_timer_get_time() / 1000;
     char message[MH_MESSAGE_MAX];
     mh_lock();
     led_state_t state = s_state;
     led_voice_t voice = s_voice;
     bool message_dirty = s_message_dirty;
     bool invalidate = s_invalidate;
-    memcpy(message, s_message, sizeof(message));
+    if (s_pick != FACE_NONE && s_pick_until_ms > 0 && now_ms >= s_pick_until_ms) {
+        s_pick = FACE_NONE;  // the pick's time is up: back to automatic
+        s_pick_until_ms = 0;
+        s_pick_has_message = false;
+        message_dirty = true;
+    }
+    face_t pick = s_pick;
+    memcpy(message, s_pick_has_message ? s_pick_message : s_message,
+           sizeof(message));
     s_message_dirty = false;
     s_invalidate = false;
     mh_unlock();
 
-    int64_t now_ms = esp_timer_get_time() / 1000;
     if (state != s_prev_state) {
         s_prev_state = state;
         s_state_since_ms = now_ms;
     }
 
     face_t face = face_for_voice(voice);
+    if (face == FACE_NONE && pick != FACE_NONE && !state_is_urgent(state)) {
+        face = pick;  // the agent's pick beats the state and idle rotation
+    }
     if (face == FACE_NONE) {
         face = face_for_state(state);
         if (state == LED_STATE_WS_CONNECTED &&

@@ -42,7 +42,9 @@ The Waveshare ESP32-S3-LCD-1.47B overlay enables the Miss Hello character
 display (`CONFIG_MISS_HELLO_DISPLAY`): GIF expressions per connection/voice
 state plus a CJK status bar, read from the littlefs `assets` partition
 (`main/miss_hello_assets/`, `partitions_waveshare_s3_lcd_147b.csv`) instead
-of the pixel avatar and status bars.
+of the pixel avatar and status bars. The agent can pick the expression
+itself with the `miss_hello.set_face` command (`face`, optional `message`
+and `duration_s`; `face=auto` hands the choice back to the state).
 | **ESP32-2432S028 Cheap Yellow Display** (experimental) | ESP32 | 2.8" 240×320 LCD | 4 MB / none | — | [AliExpress](https://www.aliexpress.com/wholesale?SearchText=ESP32-2432S028) |
 | **ESP32-C3 with 0.42" OLED** | ESP32-C3 | 0.42" 72×40 OLED (SSD1306), text only | 4 MB / none | — | — |
 | **M5Stack CoreMatrix** | ESP32-C61 | 16×16 white TM1680 LED matrix | 16 MB / 8 MB | [M5 docs](https://docs.m5stack.com/en/core/CoreMatrix), [setup](m5stack-corematrix.md) | — |

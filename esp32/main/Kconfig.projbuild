@@ -956,6 +956,8 @@ menu "ESP32 Device SDK"
             Miss Hello character: an animated GIF expression for each
             connection/voice state in the top 214 rows, and the agent's
             name in a 16 px CJK font on a deep-blue status bar below. The
+            agent can also pick the expression (and a status-bar message)
+            itself with the miss_hello.set_face command. The
             GIFs and font are read from the littlefs "assets" partition
             (main/miss_hello_assets/), so this needs
             partitions_waveshare_s3_lcd_147b.csv; without the assets the
