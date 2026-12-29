@@ -47,6 +47,8 @@ static esp_websocket_client_handle_t s_ws = NULL;
 static led_strip_handle_t s_led = NULL;
 static char s_face_url[512] = "";
 static int s_face_version = -1;
+static char s_led_hex[8] = "#000000";  // last state LED colour
+static bool s_led_asleep = false;     // face down: LED held off
 
 static void mh_led_set(const char *hex) {
     if (!hex || hex[0] != '#' || strlen(hex) != 7) return;
@@ -62,10 +64,23 @@ static void mh_led_set(const char *hex) {
             return;
         }
     }
+    snprintf(s_led_hex, sizeof(s_led_hex), "%s", hex);
+    if (s_led_asleep) return;  // remembered; restored on flip_up
     // Dim: the LED sits behind a light guide next to the screen.
     led_strip_set_pixel(s_led, 0, ((rgb >> 16) & 0xff) / 4,
                         ((rgb >> 8) & 0xff) / 4, (rgb & 0xff) / 4);
     led_strip_refresh(s_led);
+}
+
+void mh_bridge_led_sleep(bool asleep) {
+    s_led_asleep = asleep;
+    if (!s_led) return;
+    if (asleep) {
+        led_strip_set_pixel(s_led, 0, 0, 0, 0);
+        led_strip_refresh(s_led);
+    } else {
+        mh_led_set(s_led_hex);
+    }
 }
 
 // Download a GIF into PSRAM and hand it to the display (which copies it).

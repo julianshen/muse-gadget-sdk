@@ -52,3 +52,6 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_waveshare_s3_lcd_147b.csv"
 # pushes, face_url GIF download, button events). The token itself goes in
 # the private sdkconfig fragment, never here.
 CONFIG_MISS_HELLO_BRIDGE=y
+
+# QMI8658 IMU interactions: knock/shake/flip reactions + bridge events.
+CONFIG_MISS_HELLO_IMU=y

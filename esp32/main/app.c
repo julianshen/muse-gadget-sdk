@@ -92,6 +92,9 @@
 #if CONFIG_MISS_HELLO_BRIDGE
 #include "miss_hello_bridge.h"
 #endif
+#if CONFIG_MISS_HELLO_IMU
+#include "miss_hello_imu.h"
+#endif
 #include "session_image.h"
 #include "daily_wake.h"
 #include "sound_play.h"
@@ -7486,6 +7489,9 @@ void app_run(void) {
     led_status_set_state(LED_STATE_BOOT);
 #if CONFIG_MISS_HELLO_BRIDGE
     mh_bridge_start();  // waits for Wi-Fi itself; no-op without a token
+#endif
+#if CONFIG_MISS_HELLO_IMU
+    mh_imu_start();  // QMI8658 knock/shake/flip; no-op if absent
 #endif
     muse_boot_mark("led");
 

@@ -15,6 +15,8 @@
 
 #pragma once
 
+#include <stdbool.h>
+
 // The Miss Hello Cloudflare bridge (CONFIG_MISS_HELLO_BRIDGE): a second,
 // owner-run channel beside the official gadget session. The board keeps a
 // WebSocket to the bridge (CONFIG_MISS_HELLO_BRIDGE_URL, Bearer
@@ -31,3 +33,7 @@
 void mh_bridge_start(void);
 // Report a board event ("tap", ...) to the bridge; dropped when offline.
 void mh_bridge_send_event(const char *event);
+// Face-down sleep (the IMU): hold the RGB LED off, restoring the last
+// state colour when the board flips back up. State pushes that arrive
+// while asleep update the remembered colour only.
+void mh_bridge_led_sleep(bool asleep);

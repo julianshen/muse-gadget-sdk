@@ -990,6 +990,17 @@ menu "ESP32 Device SDK"
             (~/.config/muse-gadgets/sdkconfig.sdk_token, mode 600).
             Empty disables the bridge at runtime.
 
+    config MISS_HELLO_IMU
+        bool "Miss Hello IMU interactions (QMI8658 knock/shake/flip)"
+        depends on MISS_HELLO_DISPLAY
+        help
+            The S3-LCD-1.47B's QMI8658 accelerometer (I2C SDA48/SCL47)
+            drives knock/shake/flip reactions on the character display:
+            single knock winks, double knock is happy, shake is
+            surprised, face down sleeps with the RGB LED off, flipping
+            back waves. Gestures are also reported to the Cloudflare
+            bridge as events when MISS_HELLO_BRIDGE is on.
+
     # Always defined, so main/idf_component.yml can key the littlefs
     # dependency on it (an invisible bool is absent from sdkconfig).
     config MISS_HELLO_DEPS
